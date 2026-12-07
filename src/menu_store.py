@@ -7,7 +7,7 @@ END='  // END omarchy-file-extensions\n'
 PREFIX='setup.default.file-extensions'
 
 def parse(raw):
-    # Match the JSONC dialect supported by Omarchy's MenuModel.js.
+    # Adapted from Omarchy's MenuModel.js; see THIRD-PARTY-NOTICES.
     raw=re.sub(r'^\s*//[^\n]*(\n|$)', '', raw, flags=re.MULTILINE)
     raw=re.sub(r',(\s*[}\]])',r'\1',raw)
     data=json.loads(raw)
