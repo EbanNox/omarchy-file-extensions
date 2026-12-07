@@ -13,7 +13,7 @@ This is a community **menu extension**, not an official Omarchy shell plugin. It
 | File Extensions | Media | Video extensions |
 |:---:|:---:|:---:|
 | ![File Extensions categories with Media selected](screenshots/4.png) | ![Media menu with Video selected](screenshots/5.png) | ![Video extensions with MP4 selected](screenshots/6.png) |
-| | ![Video menu with Set all in Video selected](screenshots/7.png) | |
+| | ![Video menu with Set all in Video selected](screenshots/7.png)<br>**Set all in Video** | |
 
 ## Install
 
