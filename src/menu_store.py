@@ -1,0 +1,51 @@
+"""Merge only this project's menu rows, preserving other entries and comments."""
+import json, os, re, tempfile
+from pathlib import Path
+
+START='  // BEGIN omarchy-file-extensions (managed; do not edit)\n'
+END='  // END omarchy-file-extensions\n'
+PREFIX='setup.default.file-extensions'
+
+def parse(raw):
+    # Match the JSONC dialect supported by Omarchy's MenuModel.js.
+    raw=re.sub(r'^\s*//[^\n]*(\n|$)', '', raw, flags=re.MULTILINE)
+    raw=re.sub(r',(\s*[}\]])',r'\1',raw)
+    data=json.loads(raw)
+    if not isinstance(data,dict): raise ValueError('Menu must be a JSON object')
+    if 'items' in data and isinstance(data['items'],dict):
+        raise ValueError('The wrapped items menu format is not supported yet; menu left unchanged')
+    return data
+
+def clean(raw):
+    if raw.count(START)!=raw.count(END) or raw.count(START)>1:
+        raise ValueError('Incomplete or duplicate managed section; menu left unchanged')
+    if START in raw:
+        a=raw.index(START); b=raw.index(END,a)+len(END)
+        if a and raw[a-1]=='\n': a-=1
+        raw=raw[:a]+raw[b:]
+    data=parse(raw)
+    if any(k==PREFIX or k.startswith(PREFIX+'.') for k in data):
+        raise ValueError('Existing File Extensions entries are not managed by this installer; menu left unchanged')
+    return raw,data
+
+def merge(raw, entries):
+    raw,data=clean(raw)
+    pos=raw.find('{')
+    if pos<0: raise ValueError('Menu object not found')
+    body=json.dumps(entries,ensure_ascii=False,indent=2)[1:-1].strip()
+    block='\n'+START+('  '+body.replace('\n','\n  ') if body else '')
+    if data: block+=','
+    block+='\n'+END
+    result=raw[:pos+1]+block+raw[pos+1:]
+    parse(result)
+    return result
+
+def write_atomic(path,content):
+    path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
+    if path.is_symlink(): raise ValueError('Menu is a symlink; refusing to replace it')
+    fd,tmp=tempfile.mkstemp(prefix='.file-extensions-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'w') as f: f.write(content); f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp,0o600); os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
