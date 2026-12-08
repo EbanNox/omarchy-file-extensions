@@ -253,6 +253,10 @@ def check_installation():
                     else:
                         proposal=menu_store.duplicate_marker_proposal(raw)
                         if proposal: findings.append(('duplicate_marker','Remove one adjacent duplicate '+proposal[1]+' marker'))
+                        elif menu_store.duplicate_section_proposal(raw) is not None:
+                            findings.append(('duplicate_section','Remove the second matching managed section'))
+                        elif menu_store.duplicate_sections_differ(raw):
+                            findings.append(('duplicate_sections_differ','Managed sections have different contents; inspection is required'))
                         else: findings.append(('menu_invalid',str(exc)))
     else: findings.append(('menu_missing','Menu file is absent'))
     if record:
@@ -377,6 +381,28 @@ def repair_duplicate_marker():
         except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
         raise
     print('Removed adjacent duplicate '+proposal[1]+' marker')
+
+def repair_duplicate_section():
+    """Remove the second identical section after rechecking the menu."""
+    if BASE.is_symlink() or MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
+    if (BASE/'operation.json').exists(): raise RuntimeError('Recover the unfinished operation first')
+    original=read_file(MENU)
+    if original is None: raise RuntimeError('Menu file is missing')
+    proposal=menu_store.duplicate_section_proposal(original.decode())
+    if proposal is None: raise RuntimeError('Duplicate sections are no longer identical or safe; menu left unchanged')
+    backup(MENU)
+    tx=Transaction(BASE,targets(),'repair-section')
+    try:
+        tx.write('menu',proposal.encode(),expected=original)
+        menu_store.clean(MENU.read_text())
+        menu_store.parse(MENU.read_text())
+        tx.finish()
+    except BaseException:
+        tx.close()
+        try: recover_operation(BASE,targets())
+        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
+        raise
+    print('Removed second matching managed section')
 
 def install(kind='install'):
     check_compatibility()

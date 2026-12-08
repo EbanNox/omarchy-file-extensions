@@ -15,6 +15,8 @@ def plan(report):
             actions.append(('restore_both', 'Restore both markers: '+detail))
         elif code == 'duplicate_marker':
             actions.append(('remove_duplicate_marker',detail))
+        elif code == 'duplicate_section':
+            actions.append(('remove_duplicate_section',detail))
     if any(code in ('legacy', 'menu_missing', 'helper_missing', 'catalog_missing', 'entry_missing', 'entry_changed', 'helper_changed') for code, _ in findings):
         actions.append(('rebuild', 'Rebuild files and menu (replaces edits inside our managed section)'))
     return actions
@@ -47,6 +49,7 @@ def run(manager):
         elif action == 'restore_begin': manager.repair_missing_begin()
         elif action == 'restore_both': manager.repair_missing_both()
         elif action == 'remove_duplicate_marker': manager.repair_duplicate_marker()
+        elif action == 'remove_duplicate_section': manager.repair_duplicate_section()
         elif action == 'rebuild': manager.install('repair')
         print(f'Completed: {label}')
     remaining = manager.check_installation()['findings']

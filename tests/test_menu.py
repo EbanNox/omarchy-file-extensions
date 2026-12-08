@@ -102,5 +102,29 @@ class MenuTests(unittest.TestCase):
         self.assertIsNone(menu_store.duplicate_marker_proposal(duplicate_sections))
         malformed=original.replace(menu_store.START,menu_store.START+menu_store.START)+' broken'
         self.assertIsNone(menu_store.duplicate_marker_proposal(malformed))
+    def test_duplicate_exact_sections_remove_second_with_separator_difference(self):
+        body='  "'+menu_store.PREFIX+'": {"label":"Edited"}'
+        first=menu_store.START+body+',\n'+menu_store.END
+        second=menu_store.START+body+'\n'+menu_store.END
+        raw='{\n'+first+'\n'+second+'}\n'
+        proposed=menu_store.duplicate_section_proposal(raw)
+        self.assertIsNotNone(proposed)
+        self.assertEqual(proposed.count(menu_store.START),1)
+        self.assertEqual(menu_store.parse(proposed)[menu_store.PREFIX]['label'],'Edited')
+    def test_duplicate_exact_sections_keep_other_entries_and_comments(self):
+        body='  // User comment\n  "'+menu_store.PREFIX+'": {}'
+        section=menu_store.START+body+',\n'+menu_store.END
+        raw='{\n'+section+'\n  // Between sections\n'+section+'  "other": {}\n}\n'
+        proposed=menu_store.duplicate_section_proposal(raw)
+        self.assertIsNotNone(proposed)
+        self.assertIn('// Between sections',proposed)
+        self.assertEqual(proposed.count('// User comment'),1)
+        self.assertIn('other',menu_store.parse(proposed))
+    def test_duplicate_sections_refuse_different_or_overlapping_content(self):
+        body='  "'+menu_store.PREFIX+'": {}'
+        first=menu_store.START+body+',\n'+menu_store.END
+        for extra in ('  // different comment\n','  // BEGIN another-extension\n'):
+            second=menu_store.START+extra+body+'\n'+menu_store.END
+            self.assertIsNone(menu_store.duplicate_section_proposal('{\n'+first+second+'}\n'))
 
 if __name__=='__main__': unittest.main()

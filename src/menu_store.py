@@ -162,6 +162,44 @@ def duplicate_marker_proposal(raw):
         return proposed,label
     return None
 
+def duplicate_section_proposal(raw):
+    """Remove a second exact section when the resulting menu is valid."""
+    if raw.count(START)!=2 or raw.count(END)!=2: return None
+    first=raw.find(START); first_end=raw.find(END,first+len(START))
+    if first_end<0: return None
+    second=raw.find(START,first_end+len(END))
+    if second<0: return None
+    second_end=raw.find(END,second+len(START))
+    if second_end<0: return None
+    # Interleaved markers and marked blocks belonging to others are ambiguous.
+    first_body=raw[first+len(START):first_end]
+    second_body=raw[second+len(START):second_end]
+    if START in first_body or END in first_body or START in second_body or END in second_body: return None
+    if any(re.search(r'^\s*//\s*(?:BEGIN|END)\s+',body,re.MULTILINE) for body in (first_body,second_body)):
+        return None
+    # A final comma can differ because the surrounding menu differs.
+    def normalized(body): return re.sub(r',(?=\s*$)','',body)
+    if normalized(first_body)!=normalized(second_body): return None
+    proposed=raw[:second]+raw[second_end+len(END):]
+    try:
+        clean(proposed)
+        parse(proposed)
+    except ValueError:
+        return None
+    return proposed
+
+def duplicate_sections_differ(raw):
+    """Identify two well-ordered sections with different contents."""
+    if raw.count(START)!=2 or raw.count(END)!=2: return False
+    first=raw.find(START); first_end=raw.find(END,first+len(START))
+    second=raw.find(START,first_end+len(END)) if first_end>=0 else -1
+    second_end=raw.find(END,second+len(START)) if second>=0 else -1
+    if second_end<0: return False
+    first_body=raw[first+len(START):first_end]
+    second_body=raw[second+len(START):second_end]
+    if START in first_body or END in first_body or START in second_body or END in second_body: return False
+    return re.sub(r',(?=\s*$)','',first_body)!=re.sub(r',(?=\s*$)','',second_body)
+
 def merge(raw, entries):
     raw,data=clean(raw)
     pos=raw.find('{')

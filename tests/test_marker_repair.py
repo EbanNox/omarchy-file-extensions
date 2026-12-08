@@ -12,6 +12,41 @@ import repair
 
 
 class MarkerRepairTests(unittest.TestCase):
+    def test_differing_sections_report_inspection_without_removal_action(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            body='  "'+menu_store.PREFIX+'": {}'
+            broken='{\n'+menu_store.START+body+',\n'+menu_store.END+menu_store.START+'  // Edited\n'+body+'\n'+menu_store.END+'}\n'
+            menu.write_text(broken)
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
+                report=manage.check_installation()
+            self.assertIn('duplicate_sections_differ',[code for code,_ in report['findings']])
+            self.assertNotIn('remove_duplicate_section',[action for action,_ in repair.plan(report)])
+            self.assertEqual(menu.read_text(),broken)
+    def test_duplicate_section_repair_preserves_first_and_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            body='  "'+menu_store.PREFIX+'": {"label":"Edited"}'
+            broken='{\n'+menu_store.START+body+',\n'+menu_store.END+menu_store.START+body+'\n'+menu_store.END+'}\n'
+            menu.write_text(broken)
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
+                self.assertIn('remove_duplicate_section',[action for action,_ in repair.plan(manage.check_installation())])
+                manage.repair_duplicate_section()
+            self.assertEqual(menu.read_text().count(menu_store.START),1)
+            self.assertEqual(menu_store.parse(menu.read_text())[menu_store.PREFIX]['label'],'Edited')
+            self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
+
+    def test_duplicate_section_repair_refuses_concurrent_menu_change(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            body='  "'+menu_store.PREFIX+'": {}'
+            broken='{\n'+menu_store.START+body+',\n'+menu_store.END+menu_store.START+body+'\n'+menu_store.END+'}\n'
+            menu.write_text(broken)
+            def change_menu(_): menu.write_text(broken+'\n// external change\n')
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
+                with self.assertRaises(RuntimeError): manage.repair_duplicate_section()
+            self.assertEqual(menu.read_text(),broken+'\n// external change\n')
+
     def test_duplicate_marker_repair_reports_and_preserves_backup(self):
         with tempfile.TemporaryDirectory() as root:
             base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
