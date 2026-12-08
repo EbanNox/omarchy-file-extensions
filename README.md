@@ -31,7 +31,7 @@ git clone https://github.com/EbanNox/omarchy-file-extensions.git && cd omarchy-f
 
 Run it as your normal user, **without sudo**. It backs up and merges your existing menu file, preserves other entries and comments, and refuses conflicting unmanaged File Extensions entries rather than overwriting them. Running it again updates its own managed section. The menu normally reloads automatically; if needed run `omarchy menu refresh`.
 
-This repository is intended to be the original home of this free project. Downloading and reviewing a project before running its installer is recommended. There is no root access or background service involved.
+There is no root access or background service involved.
 
 ## Use
 
