@@ -247,7 +247,10 @@ def check_installation():
             else:
                 proposal=menu_store.missing_begin_proposal(raw,record.get('menu_entries') if record else None)
                 if proposal: findings.append(('missing_begin_marker','Proposed placement: immediately before '+proposal[1]))
-                else: findings.append(('menu_invalid',str(exc)))
+                else:
+                    proposal=menu_store.missing_both_proposal(raw,record.get('menu_entries') if record else None)
+                    if proposal: findings.append(('missing_both_markers','Proposed section: '+proposal[1]+' through '+proposal[2]))
+                    else: findings.append(('menu_invalid',str(exc)))
     else: findings.append(('menu_missing','Menu file is absent'))
     if record:
         for name in HELPERS:
@@ -327,6 +330,28 @@ def repair_missing_begin():
         except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
         raise
     print('Restored begin marker before '+proposal[1])
+
+def repair_missing_both():
+    """Restore both markers only after validating their proposed boundaries."""
+    if BASE.is_symlink() or MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
+    if (BASE/'operation.json').exists(): raise RuntimeError('Recover the unfinished operation first')
+    original=read_file(MENU)
+    if original is None: raise RuntimeError('Menu file is missing')
+    record=load_record(BASE/'installation.json')
+    proposal=menu_store.missing_both_proposal(original.decode(),record.get('menu_entries') if record else None)
+    if not proposal: raise RuntimeError('Marker placement is no longer clear; menu left unchanged')
+    backup(MENU)
+    tx=Transaction(BASE,targets(),'repair-markers')
+    try:
+        tx.write('menu',proposal[0].encode(),expected=original)
+        menu_store.clean(MENU.read_text())
+        tx.finish()
+    except BaseException:
+        tx.close()
+        try: recover_operation(BASE,targets())
+        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
+        raise
+    print('Restored markers around '+proposal[1]+' through '+proposal[2])
 
 def install(kind='install'):
     check_compatibility()

@@ -41,7 +41,7 @@ The installer opens a keyboard-driven menu. Use the arrow keys to select an acti
 ./install.sh --reinstall  # Rebuild an existing installation (-re also works)
 ```
 
-The installer records its files and menu entries, verifies its work, and uses an operation journal to help recover interrupted changes. Existing unversioned managed installations can be updated. Repair can restore an interrupted operation, rebuild missing or changed managed files and entries, and offer to restore a missing begin or end marker when tracked entries establish a clear placement. It does not automatically resolve every damaged or ambiguous menu. If another program changed a file after an interrupted operation, recovery stops for inspection rather than overwriting that change. The compatibility check looks for known prerequisites and the Omarchy menu-extension interface; it cannot guarantee compatibility with future changes.
+The installer records its files and menu entries, verifies its work, and uses an operation journal to help recover interrupted changes. Existing unversioned managed installations can be updated. Repair can restore an interrupted operation, rebuild missing or changed managed files and entries, and offer to restore missing markers when tracked entries establish clear boundaries. It does not automatically resolve every damaged or ambiguous menu. If another program changed a file after an interrupted operation, recovery stops for inspection rather than overwriting that change. The compatibility check looks for known prerequisites and the Omarchy menu-extension interface; it cannot guarantee compatibility with future changes.
 
 There is no root access or background service involved.
 

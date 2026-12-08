@@ -128,6 +128,26 @@ def missing_begin_proposal(raw, tracked_keys):
         return (proposed,key) if checked and checked[0]==proposed else None
     return None
 
+def missing_both_proposal(raw, tracked_keys):
+    """Propose both markers around a single verified tracked section."""
+    if START in raw or END in raw or not isinstance(tracked_keys,dict) or not tracked_keys:
+        return None
+    if any(not isinstance(key,str) for key in tracked_keys): return None
+    pattern=r'(?m)^  ("(?:\\.|[^"\\])*")\s*:'
+    for match in re.finditer(pattern,raw):
+        try: key=json.loads(match.group(1))
+        except ValueError: return None
+        if key not in tracked_keys: continue
+        with_begin=raw[:match.start()]+START+raw[match.start():]
+        end=missing_end_proposal(with_begin,tracked_keys)
+        if not end: return None
+        repaired,last=end
+        # Independently validate the start boundary, including foreign markers.
+        begin=missing_begin_proposal(repaired.replace(START,'',1),tracked_keys)
+        if not begin or begin[0]!=repaired: return None
+        return repaired,key,last
+    return None
+
 def merge(raw, entries):
     raw,data=clean(raw)
     pos=raw.find('{')

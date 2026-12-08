@@ -74,5 +74,20 @@ class MenuTests(unittest.TestCase):
         self.assertIsNone(menu_store.missing_begin_proposal(moved,dict.fromkeys(entries,'old')))
         wrapped=raw.replace('  "'+menu_store.PREFIX+'"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'"')
         self.assertIsNone(menu_store.missing_begin_proposal(wrapped,dict.fromkeys(entries,'old')))
+    def test_both_missing_proposal_preserves_edits_and_unrelated_entries(self):
+        entries={menu_store.PREFIX:{'label':'Edited'},menu_store.PREFIX+'.refresh':{'label':'Refresh'}}
+        raw=menu_store.merge('{\n  "other": {}\n}\n',entries).replace(menu_store.START,'').replace(menu_store.END,'')
+        proposed,first,last=menu_store.missing_both_proposal(raw,dict.fromkeys(entries,'old'))
+        self.assertEqual((first,last),(menu_store.PREFIX,menu_store.PREFIX+'.refresh'))
+        self.assertEqual(proposed.replace(menu_store.START,'').replace(menu_store.END,''),raw)
+        self.assertEqual(menu_store.parse(proposed)[menu_store.PREFIX]['label'],'Edited')
+        self.assertIn('other',menu_store.parse(menu_store.clean(proposed)[0]))
+    def test_both_missing_refuses_unknown_and_nested_entries(self):
+        entries={menu_store.PREFIX:{},menu_store.PREFIX+'.custom':{}}
+        raw=menu_store.merge('{}',entries).replace(menu_store.START,'').replace(menu_store.END,'')
+        self.assertIsNone(menu_store.missing_both_proposal(raw,None))
+        self.assertIsNone(menu_store.missing_both_proposal(raw,{menu_store.PREFIX:'old'}))
+        nested=raw.replace('  "'+menu_store.PREFIX+'.custom"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'.custom"')
+        self.assertIsNone(menu_store.missing_both_proposal(nested,dict.fromkeys(entries,'old')))
 
 if __name__=='__main__': unittest.main()

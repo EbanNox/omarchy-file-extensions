@@ -11,6 +11,8 @@ def plan(report):
             actions.append(('restore_end', 'Restore end marker: '+detail))
         elif code == 'missing_begin_marker':
             actions.append(('restore_begin', 'Restore begin marker: '+detail))
+        elif code == 'missing_both_markers':
+            actions.append(('restore_both', 'Restore both markers: '+detail))
     if any(code in ('legacy', 'menu_missing', 'helper_missing', 'catalog_missing', 'entry_missing', 'entry_changed', 'helper_changed') for code, _ in findings):
         actions.append(('rebuild', 'Rebuild files and menu (replaces edits inside our managed section)'))
     return actions
@@ -41,6 +43,7 @@ def run(manager):
         if action == 'recover': manager.recover_operation(manager.BASE, manager.targets())
         elif action == 'restore_end': manager.repair_missing_end()
         elif action == 'restore_begin': manager.repair_missing_begin()
+        elif action == 'restore_both': manager.repair_missing_both()
         elif action == 'rebuild': manager.install('repair')
         print(f'Completed: {label}')
     remaining = manager.check_installation()['findings']

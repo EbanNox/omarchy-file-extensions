@@ -12,6 +12,31 @@ import repair
 
 
 class MarkerRepairTests(unittest.TestCase):
+    def test_manager_restores_both_markers_and_preserves_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            entries={menu_store.PREFIX:{'label':'Edited'},menu_store.PREFIX+'.refresh':{'label':'Refresh'}}
+            raw=menu_store.merge('{"other":{}}',entries).replace(menu_store.START,'').replace(menu_store.END,'')
+            menu.write_text(raw)
+            (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
+                self.assertIn('restore_both',[action for action,_ in repair.plan(manage.check_installation())])
+                manage.repair_missing_both()
+            self.assertEqual(menu.read_text().replace(menu_store.START,'').replace(menu_store.END,''),raw)
+            self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
+
+    def test_both_repair_refuses_concurrent_menu_change(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            entries={menu_store.PREFIX:{'label':'Files'}}
+            raw=menu_store.merge('{}',entries).replace(menu_store.START,'').replace(menu_store.END,'')
+            menu.write_text(raw)
+            (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
+            def change_menu(_): menu.write_text(raw+'\n// external change\n')
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
+                with self.assertRaises(RuntimeError): manage.repair_missing_both()
+            self.assertEqual(menu.read_text(),raw+'\n// external change\n')
+
     def test_manager_reports_and_restores_begin_marker_with_backup(self):
         with tempfile.TemporaryDirectory() as root:
             base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
