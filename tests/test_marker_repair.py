@@ -1,0 +1,40 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
+import manage
+import menu_store
+import repair
+
+
+class MarkerRepairTests(unittest.TestCase):
+    def test_manager_reports_and_restores_marker_with_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            entries={menu_store.PREFIX:{'label':'User edited'},menu_store.PREFIX+'.refresh':{'label':'Refresh'}}
+            raw=menu_store.merge('{"other":{}}',entries).replace(menu_store.END,'')
+            menu.write_text(raw)
+            (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
+                report=manage.check_installation()
+                self.assertIn('restore_end',[action for action,_ in repair.plan(report)])
+                manage.repair_missing_end()
+            self.assertEqual(menu.read_text().replace(menu_store.END,''),raw)
+            self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
+            self.assertFalse((base/'operation.json').exists())
+
+    def test_refuses_if_menu_changed_after_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            entries={menu_store.PREFIX:{'label':'Files'}}
+            raw=menu_store.merge('{}',entries).replace(menu_store.END,'')
+            menu.write_text(raw)
+            (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
+            def change_menu(_): menu.write_text(raw+'\n// external change\n')
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
+                with self.assertRaises(RuntimeError): manage.repair_missing_end()
+            self.assertEqual(menu.read_text(),raw+'\n// external change\n')

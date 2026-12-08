@@ -30,5 +30,25 @@ class MenuTests(unittest.TestCase):
     def test_nested_foreign_section_is_not_removed(self):
         raw='{\n'+menu_store.START+'  // BEGIN another-extension\n  // END another-extension\n'+menu_store.END+'}\n'
         with self.assertRaises(ValueError): menu_store.clean(raw)
+    def test_missing_end_marker_proposal_preserves_edited_entry_and_other_rows(self):
+        entries={menu_store.PREFIX:{'label':'Edited'},menu_store.PREFIX+'.refresh':{'label':'Refresh'}}
+        raw=menu_store.merge('{\n  "other": {"label":"Keep"}\n}\n',entries).replace(menu_store.END,'')
+        proposal=menu_store.missing_end_proposal(raw,dict.fromkeys(entries,'fingerprint'))
+        self.assertIsNotNone(proposal)
+        repaired,last=proposal
+        self.assertEqual(last,menu_store.PREFIX+'.refresh')
+        self.assertEqual(repaired.replace(menu_store.END,''),raw)
+        self.assertEqual(menu_store.parse(repaired)[menu_store.PREFIX]['label'],'Edited')
+        self.assertIn('other',menu_store.parse(menu_store.clean(repaired)[0]))
+    def test_missing_end_marker_refuses_untracked_project_entry(self):
+        entries={menu_store.PREFIX:{},menu_store.PREFIX+'.custom':{}}
+        raw=menu_store.merge('{}',entries).replace(menu_store.END,'')
+        self.assertIsNone(menu_store.missing_end_proposal(raw,{menu_store.PREFIX:'x'}))
+    def test_missing_end_marker_refuses_nested_marker_and_missing_record(self):
+        entries={menu_store.PREFIX:{},menu_store.PREFIX+'.refresh':{}}
+        raw=menu_store.merge('{}',entries).replace(menu_store.END,'')
+        raw=raw.replace('  "'+menu_store.PREFIX+'.refresh"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'.refresh"')
+        self.assertIsNone(menu_store.missing_end_proposal(raw,dict.fromkeys(entries,'x')))
+        self.assertIsNone(menu_store.missing_end_proposal(raw,None))
 
 if __name__=='__main__': unittest.main()

@@ -40,6 +40,70 @@ def clean(raw):
         raise ValueError('Existing File Extensions entries are not managed by this installer; menu left unchanged')
     return raw,data
 
+def missing_end_proposal(raw, tracked_keys):
+    """Locate a missing end marker only when the tracked block is unambiguous.
+
+    Return the repaired text and the last tracked key, or None when the menu
+    or inventory does not provide enough evidence for a safe placement.
+    """
+    if raw.count(START)!=1 or END in raw or not isinstance(tracked_keys,dict) or not tracked_keys:
+        return None
+    try:
+        data=parse(raw)
+    except ValueError:
+        return None
+    keys=set(tracked_keys)
+    if any(not isinstance(key,str) or not (key==PREFIX or key.startswith(PREFIX+'.')) for key in keys):
+        return None
+    # Untracked project-prefixed rows might have been added to the block.
+    if {key for key in data if key==PREFIX or key.startswith(PREFIX+'.')} != keys:
+        return None
+    decoder=json.JSONDecoder()
+    def skip(pos):
+        while pos<len(raw):
+            if raw[pos].isspace(): pos+=1
+            elif raw.startswith('//',pos):
+                end=raw.find('\n',pos)
+                pos=len(raw) if end<0 else end+1
+            else: break
+        return pos
+    try:
+        pos=skip(0)
+        if raw[pos]!='{': return None
+        pos+=1; members=[]
+        while True:
+            pos=skip(pos)
+            if raw[pos]=='}': break
+            start=pos
+            key,pos=decoder.raw_decode(raw,pos)
+            if not isinstance(key,str): return None
+            pos=skip(pos)
+            if raw[pos]!=':': return None
+            pos=skip(pos+1)
+            _,pos=decoder.raw_decode(raw,pos)
+            # Do not place a marker on a line containing a trailing comment.
+            end=pos
+            while pos<len(raw) and raw[pos] in ' \t\r': pos+=1
+            if pos<len(raw) and raw[pos]==',': pos+=1
+            while pos<len(raw) and raw[pos] in ' \t\r': pos+=1
+            if pos<len(raw) and raw[pos]!='\n' and raw[pos]!='}': return None
+            members.append((key,start,pos,end))
+        selected=[i for i,(key,_,_,_) in enumerate(members) if key in keys]
+        if len(selected)!=len(keys) or selected!=list(range(selected[0],selected[-1]+1)):
+            return None
+        first=members[selected[0]][1]; last=members[selected[-1]][2]
+        marker_end=raw.index(START)+len(START)
+        if first<marker_end or raw[marker_end:first].strip(): return None
+        # Refuse nested markers or other comments between our tracked entries.
+        section=raw[first:last]
+        if any(line.lstrip().startswith('//') for line in section.splitlines()): return None
+        if last>=len(raw) or raw[last]!='\n': return None
+        proposed=raw[:last+1]+END+raw[last+1:]
+        clean(proposed)
+        return proposed,members[selected[-1]][0]
+    except (ValueError,IndexError,TypeError):
+        return None
+
 def merge(raw, entries):
     raw,data=clean(raw)
     pos=raw.find('{')

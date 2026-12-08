@@ -2,6 +2,7 @@
 import curses
 import os
 import sys
+import textwrap
 from pathlib import Path
 
 
@@ -30,6 +31,7 @@ def select_repairs(actions):
             lines=['SELECT REPAIRS','↑↓ move   Space toggle   Enter apply   Esc cancel','']
             lines += [('› ' if i==selected else '  ')+('[x] ' if i in enabled else '[ ] ')+label
                       for i,(_,label) in enumerate(actions)]
+            lines += ['', 'Selected repair:'] + textwrap.wrap(actions[selected][1],width=max(10,w-2))
             for i,line in enumerate(lines[:max(0,h-1)]):
                 try: screen.addnstr(i,0,line,max(0,w-1),curses.A_REVERSE if i==selected+3 else 0)
                 except curses.error: pass

@@ -240,7 +240,11 @@ def check_installation():
                         if key not in current: findings.append(('entry_missing',key))
                         elif hashlib.sha256(json.dumps(current[key],sort_keys=True,ensure_ascii=False).encode()).hexdigest()!=fingerprint:
                             findings.append(('entry_changed',key))
-        except ValueError as exc: findings.append(('menu_invalid',str(exc)))
+        except ValueError as exc:
+            proposal=menu_store.missing_end_proposal(raw,record.get('menu_entries') if record else None)
+            if proposal:
+                findings.append(('missing_end_marker','Proposed placement: immediately after '+proposal[1]))
+            else: findings.append(('menu_invalid',str(exc)))
     else: findings.append(('menu_missing','Menu file is absent'))
     if record:
         for name in HELPERS:
@@ -275,6 +279,29 @@ def backup(path):
         folder.mkdir(parents=True,exist_ok=True)
         target=folder/('menu-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.jsonc')
         shutil.copy2(path,target); print('Menu backup:',target)
+
+def repair_missing_end():
+    """Recheck and insert the missing marker without changing menu entries."""
+    if BASE.is_symlink() or MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
+    if (BASE/'operation.json').exists(): raise RuntimeError('Recover the unfinished operation first')
+    original=read_file(MENU)
+    if original is None: raise RuntimeError('Menu file is missing')
+    raw=original.decode()
+    record=load_record(BASE/'installation.json')
+    proposal=menu_store.missing_end_proposal(raw,record.get('menu_entries') if record else None)
+    if not proposal: raise RuntimeError('Marker placement is no longer clear; menu left unchanged')
+    backup(MENU)
+    tx=Transaction(BASE,targets(),'repair-marker')
+    try:
+        tx.write('menu',proposal[0].encode(),expected=original)
+        menu_store.clean(MENU.read_text())
+        tx.finish()
+    except BaseException:
+        tx.close()
+        try: recover_operation(BASE,targets())
+        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
+        raise
+    print('Restored end marker after '+proposal[1])
 
 def install(kind='install'):
     check_compatibility()
