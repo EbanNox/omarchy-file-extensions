@@ -104,6 +104,30 @@ def missing_end_proposal(raw, tracked_keys):
     except (ValueError,IndexError,TypeError):
         return None
 
+def missing_begin_proposal(raw, tracked_keys):
+    """Propose a beginning only when the tracked section and end agree."""
+    if START in raw or raw.count(END)!=1 or not isinstance(tracked_keys,dict) or not tracked_keys:
+        return None
+    if any(not isinstance(key,str) for key in tracked_keys): return None
+    pattern=r'(?m)^  ("(?:\\.|[^"\\])*")\s*:'
+    for match in re.finditer(pattern,raw):
+        if match.start()>=raw.index(END): break
+        try: key=json.loads(match.group(1))
+        except ValueError: return None
+        if key not in tracked_keys: continue
+        active=[]
+        for marker in re.finditer(r'(?m)^\s*//\s*(BEGIN|END)\s+([^\s(]+)',raw[:match.start()]):
+            kind,name=marker.groups()
+            if kind=='BEGIN': active.append(name)
+            elif active and active[-1]==name: active.pop()
+            else: return None
+        if active: return None
+        proposed=raw[:match.start()]+START+raw[match.start():]
+        # Require the end-marker check to recover exactly the existing boundary.
+        checked=missing_end_proposal(proposed.replace(END,'',1),tracked_keys)
+        return (proposed,key) if checked and checked[0]==proposed else None
+    return None
+
 def merge(raw, entries):
     raw,data=clean(raw)
     pos=raw.find('{')

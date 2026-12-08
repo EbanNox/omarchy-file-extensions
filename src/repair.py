@@ -9,6 +9,8 @@ def plan(report):
     for code, detail in findings:
         if code == 'missing_end_marker':
             actions.append(('restore_end', 'Restore end marker: '+detail))
+        elif code == 'missing_begin_marker':
+            actions.append(('restore_begin', 'Restore begin marker: '+detail))
     if any(code in ('legacy', 'menu_missing', 'helper_missing', 'catalog_missing', 'entry_missing', 'entry_changed', 'helper_changed') for code, _ in findings):
         actions.append(('rebuild', 'Rebuild files and menu (replaces edits inside our managed section)'))
     return actions
@@ -38,6 +40,7 @@ def run(manager):
         if index not in selected: continue
         if action == 'recover': manager.recover_operation(manager.BASE, manager.targets())
         elif action == 'restore_end': manager.repair_missing_end()
+        elif action == 'restore_begin': manager.repair_missing_begin()
         elif action == 'rebuild': manager.install('repair')
         print(f'Completed: {label}')
     remaining = manager.check_installation()['findings']

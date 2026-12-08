@@ -50,5 +50,29 @@ class MenuTests(unittest.TestCase):
         raw=raw.replace('  "'+menu_store.PREFIX+'.refresh"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'.refresh"')
         self.assertIsNone(menu_store.missing_end_proposal(raw,dict.fromkeys(entries,'x')))
         self.assertIsNone(menu_store.missing_end_proposal(raw,None))
+    def test_missing_begin_marker_proposal_preserves_edits_and_other_rows(self):
+        entries={menu_store.PREFIX:{'label':'Edited'},menu_store.PREFIX+'.refresh':{'label':'Refresh'}}
+        raw=menu_store.merge('{\n  "other": {}\n}\n',entries).replace(menu_store.START,'')
+        proposal=menu_store.missing_begin_proposal(raw,dict.fromkeys(entries,'old'))
+        self.assertIsNotNone(proposal)
+        repaired,first=proposal
+        self.assertEqual(first,menu_store.PREFIX)
+        self.assertEqual(repaired.replace(menu_store.START,''),raw)
+        self.assertEqual(menu_store.parse(repaired)[menu_store.PREFIX]['label'],'Edited')
+        self.assertIn('other',menu_store.parse(menu_store.clean(repaired)[0]))
+    def test_missing_begin_marker_declines_untracked_and_missing_inventory(self):
+        entries={menu_store.PREFIX:{},menu_store.PREFIX+'.custom':{}}
+        raw=menu_store.merge('{}',entries).replace(menu_store.START,'')
+        self.assertIsNone(menu_store.missing_begin_proposal(raw,{menu_store.PREFIX:'old'}))
+        self.assertIsNone(menu_store.missing_begin_proposal(raw,None))
+    def test_missing_begin_marker_declines_nested_marker_or_moved_end(self):
+        entries={menu_store.PREFIX:{},menu_store.PREFIX+'.refresh':{}}
+        raw=menu_store.merge('{}',entries).replace(menu_store.START,'')
+        nested=raw.replace('  "'+menu_store.PREFIX+'.refresh"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'.refresh"')
+        self.assertIsNone(menu_store.missing_begin_proposal(nested,dict.fromkeys(entries,'old')))
+        moved=raw.replace(menu_store.END,'\n'+menu_store.END)
+        self.assertIsNone(menu_store.missing_begin_proposal(moved,dict.fromkeys(entries,'old')))
+        wrapped=raw.replace('  "'+menu_store.PREFIX+'"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'"')
+        self.assertIsNone(menu_store.missing_begin_proposal(wrapped,dict.fromkeys(entries,'old')))
 
 if __name__=='__main__': unittest.main()
