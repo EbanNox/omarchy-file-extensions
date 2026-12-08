@@ -2,8 +2,21 @@ import json, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 import menu_store
+import repair
 
 class MenuTests(unittest.TestCase):
+    def test_retrieve_menu_in_requested_formats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'menu.jsonc'
+            original='{\n  // comment\n  "other": {}\n}\n'
+            path.write_text(original)
+            self.assertEqual(menu_store.retrieve(path),original)
+            self.assertEqual(menu_store.retrieve(path,format='bytes'),original.encode())
+            self.assertEqual(menu_store.retrieve(path,format='entries'),{'other':{}})
+            self.assertIsNone(menu_store.retrieve(Path(directory)/'absent'))
+            with self.assertRaises(ValueError): menu_store.retrieve(path,format='other')
+            link=Path(directory)/'link'; link.symlink_to(path)
+            with self.assertRaises(ValueError): menu_store.retrieve(link)
     def test_roundtrip_preserves_comments_and_other_entries(self):
         original='{\n  // User choice\n  "custom.row": {"label":"https://example.com"},\n}\n'
         entries={'setup.default.file-extensions':{'label':'File Extensions'}}
@@ -33,7 +46,7 @@ class MenuTests(unittest.TestCase):
     def test_missing_end_marker_proposal_preserves_edited_entry_and_other_rows(self):
         entries={menu_store.PREFIX:{'label':'Edited'},menu_store.PREFIX+'.refresh':{'label':'Refresh'}}
         raw=menu_store.merge('{\n  "other": {"label":"Keep"}\n}\n',entries).replace(menu_store.END,'')
-        proposal=menu_store.missing_end_proposal(raw,dict.fromkeys(entries,'fingerprint'))
+        proposal=repair.missing_end_proposal(raw,dict.fromkeys(entries,'fingerprint'))
         self.assertIsNotNone(proposal)
         repaired,last=proposal
         self.assertEqual(last,menu_store.PREFIX+'.refresh')
@@ -43,17 +56,17 @@ class MenuTests(unittest.TestCase):
     def test_missing_end_marker_refuses_untracked_project_entry(self):
         entries={menu_store.PREFIX:{},menu_store.PREFIX+'.custom':{}}
         raw=menu_store.merge('{}',entries).replace(menu_store.END,'')
-        self.assertIsNone(menu_store.missing_end_proposal(raw,{menu_store.PREFIX:'x'}))
+        self.assertIsNone(repair.missing_end_proposal(raw,{menu_store.PREFIX:'x'}))
     def test_missing_end_marker_refuses_nested_marker_and_missing_record(self):
         entries={menu_store.PREFIX:{},menu_store.PREFIX+'.refresh':{}}
         raw=menu_store.merge('{}',entries).replace(menu_store.END,'')
         raw=raw.replace('  "'+menu_store.PREFIX+'.refresh"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'.refresh"')
-        self.assertIsNone(menu_store.missing_end_proposal(raw,dict.fromkeys(entries,'x')))
-        self.assertIsNone(menu_store.missing_end_proposal(raw,None))
+        self.assertIsNone(repair.missing_end_proposal(raw,dict.fromkeys(entries,'x')))
+        self.assertIsNone(repair.missing_end_proposal(raw,None))
     def test_missing_begin_marker_proposal_preserves_edits_and_other_rows(self):
         entries={menu_store.PREFIX:{'label':'Edited'},menu_store.PREFIX+'.refresh':{'label':'Refresh'}}
         raw=menu_store.merge('{\n  "other": {}\n}\n',entries).replace(menu_store.START,'')
-        proposal=menu_store.missing_begin_proposal(raw,dict.fromkeys(entries,'old'))
+        proposal=repair.missing_begin_proposal(raw,dict.fromkeys(entries,'old'))
         self.assertIsNotNone(proposal)
         repaired,first=proposal
         self.assertEqual(first,menu_store.PREFIX)
@@ -63,21 +76,21 @@ class MenuTests(unittest.TestCase):
     def test_missing_begin_marker_declines_untracked_and_missing_inventory(self):
         entries={menu_store.PREFIX:{},menu_store.PREFIX+'.custom':{}}
         raw=menu_store.merge('{}',entries).replace(menu_store.START,'')
-        self.assertIsNone(menu_store.missing_begin_proposal(raw,{menu_store.PREFIX:'old'}))
-        self.assertIsNone(menu_store.missing_begin_proposal(raw,None))
+        self.assertIsNone(repair.missing_begin_proposal(raw,{menu_store.PREFIX:'old'}))
+        self.assertIsNone(repair.missing_begin_proposal(raw,None))
     def test_missing_begin_marker_declines_nested_marker_or_moved_end(self):
         entries={menu_store.PREFIX:{},menu_store.PREFIX+'.refresh':{}}
         raw=menu_store.merge('{}',entries).replace(menu_store.START,'')
         nested=raw.replace('  "'+menu_store.PREFIX+'.refresh"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'.refresh"')
-        self.assertIsNone(menu_store.missing_begin_proposal(nested,dict.fromkeys(entries,'old')))
+        self.assertIsNone(repair.missing_begin_proposal(nested,dict.fromkeys(entries,'old')))
         moved=raw.replace(menu_store.END,'\n'+menu_store.END)
-        self.assertIsNone(menu_store.missing_begin_proposal(moved,dict.fromkeys(entries,'old')))
+        self.assertIsNone(repair.missing_begin_proposal(moved,dict.fromkeys(entries,'old')))
         wrapped=raw.replace('  "'+menu_store.PREFIX+'"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'"')
-        self.assertIsNone(menu_store.missing_begin_proposal(wrapped,dict.fromkeys(entries,'old')))
+        self.assertIsNone(repair.missing_begin_proposal(wrapped,dict.fromkeys(entries,'old')))
     def test_both_missing_proposal_preserves_edits_and_unrelated_entries(self):
         entries={menu_store.PREFIX:{'label':'Edited'},menu_store.PREFIX+'.refresh':{'label':'Refresh'}}
         raw=menu_store.merge('{\n  "other": {}\n}\n',entries).replace(menu_store.START,'').replace(menu_store.END,'')
-        proposed,first,last=menu_store.missing_both_proposal(raw,dict.fromkeys(entries,'old'))
+        proposed,first,last=repair.missing_both_proposal(raw,dict.fromkeys(entries,'old'))
         self.assertEqual((first,last),(menu_store.PREFIX,menu_store.PREFIX+'.refresh'))
         self.assertEqual(proposed.replace(menu_store.START,'').replace(menu_store.END,''),raw)
         self.assertEqual(menu_store.parse(proposed)[menu_store.PREFIX]['label'],'Edited')
@@ -85,29 +98,29 @@ class MenuTests(unittest.TestCase):
     def test_both_missing_refuses_unknown_and_nested_entries(self):
         entries={menu_store.PREFIX:{},menu_store.PREFIX+'.custom':{}}
         raw=menu_store.merge('{}',entries).replace(menu_store.START,'').replace(menu_store.END,'')
-        self.assertIsNone(menu_store.missing_both_proposal(raw,None))
-        self.assertIsNone(menu_store.missing_both_proposal(raw,{menu_store.PREFIX:'old'}))
+        self.assertIsNone(repair.missing_both_proposal(raw,None))
+        self.assertIsNone(repair.missing_both_proposal(raw,{menu_store.PREFIX:'old'}))
         nested=raw.replace('  "'+menu_store.PREFIX+'.custom"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'.custom"')
-        self.assertIsNone(menu_store.missing_both_proposal(nested,dict.fromkeys(entries,'old')))
+        self.assertIsNone(repair.missing_both_proposal(nested,dict.fromkeys(entries,'old')))
     def test_adjacent_duplicate_marker_proposals_preserve_section(self):
         original=menu_store.merge('{"other":{}}',{menu_store.PREFIX:{'label':'Edited'}})
         for marker,label in ((menu_store.START,'begin'),(menu_store.END,'end')):
             broken=original.replace(marker,marker+marker)
-            self.assertEqual(menu_store.duplicate_marker_proposal(broken),(original,label))
+            self.assertEqual(repair.duplicate_marker_proposal(broken),(original,label))
     def test_duplicate_marker_repair_declines_ambiguous_or_invalid_cases(self):
         original=menu_store.merge('{}',{menu_store.PREFIX:{}})
         separated=original.replace(menu_store.START,menu_store.START+'  // unrelated comment\n'+menu_store.START)
-        self.assertIsNone(menu_store.duplicate_marker_proposal(separated))
+        self.assertIsNone(repair.duplicate_marker_proposal(separated))
         duplicate_sections=original.replace(menu_store.START,menu_store.START+menu_store.START).replace(menu_store.END,menu_store.END+menu_store.END)
-        self.assertIsNone(menu_store.duplicate_marker_proposal(duplicate_sections))
+        self.assertIsNone(repair.duplicate_marker_proposal(duplicate_sections))
         malformed=original.replace(menu_store.START,menu_store.START+menu_store.START)+' broken'
-        self.assertIsNone(menu_store.duplicate_marker_proposal(malformed))
+        self.assertIsNone(repair.duplicate_marker_proposal(malformed))
     def test_duplicate_exact_sections_remove_second_with_separator_difference(self):
         body='  "'+menu_store.PREFIX+'": {"label":"Edited"}'
         first=menu_store.START+body+',\n'+menu_store.END
         second=menu_store.START+body+'\n'+menu_store.END
         raw='{\n'+first+'\n'+second+'}\n'
-        proposed=menu_store.duplicate_section_proposal(raw)
+        proposed=repair.duplicate_section_proposal(raw)
         self.assertIsNotNone(proposed)
         self.assertEqual(proposed.count(menu_store.START),1)
         self.assertEqual(menu_store.parse(proposed)[menu_store.PREFIX]['label'],'Edited')
@@ -115,7 +128,7 @@ class MenuTests(unittest.TestCase):
         body='  // User comment\n  "'+menu_store.PREFIX+'": {}'
         section=menu_store.START+body+',\n'+menu_store.END
         raw='{\n'+section+'\n  // Between sections\n'+section+'  "other": {}\n}\n'
-        proposed=menu_store.duplicate_section_proposal(raw)
+        proposed=repair.duplicate_section_proposal(raw)
         self.assertIsNotNone(proposed)
         self.assertIn('// Between sections',proposed)
         self.assertEqual(proposed.count('// User comment'),1)
@@ -125,6 +138,6 @@ class MenuTests(unittest.TestCase):
         first=menu_store.START+body+',\n'+menu_store.END
         for extra in ('  // different comment\n','  // BEGIN another-extension\n'):
             second=menu_store.START+extra+body+'\n'+menu_store.END
-            self.assertIsNone(menu_store.duplicate_section_proposal('{\n'+first+second+'}\n'))
+            self.assertIsNone(repair.duplicate_section_proposal('{\n'+first+second+'}\n'))
 
 if __name__=='__main__': unittest.main()

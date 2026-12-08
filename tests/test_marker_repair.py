@@ -31,7 +31,7 @@ class MarkerRepairTests(unittest.TestCase):
             menu.write_text(broken)
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
                 self.assertIn('remove_duplicate_section',[action for action,_ in repair.plan(manage.check_installation())])
-                manage.repair_duplicate_section()
+                repair.repair_duplicate_section(manage)
             self.assertEqual(menu.read_text().count(menu_store.START),1)
             self.assertEqual(menu_store.parse(menu.read_text())[menu_store.PREFIX]['label'],'Edited')
             self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
@@ -44,7 +44,7 @@ class MarkerRepairTests(unittest.TestCase):
             menu.write_text(broken)
             def change_menu(_): menu.write_text(broken+'\n// external change\n')
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
-                with self.assertRaises(RuntimeError): manage.repair_duplicate_section()
+                with self.assertRaises(RuntimeError): repair.repair_duplicate_section(manage)
             self.assertEqual(menu.read_text(),broken+'\n// external change\n')
 
     def test_duplicate_marker_repair_reports_and_preserves_backup(self):
@@ -55,7 +55,7 @@ class MarkerRepairTests(unittest.TestCase):
             menu.write_text(broken)
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
                 self.assertIn('remove_duplicate_marker',[action for action,_ in repair.plan(manage.check_installation())])
-                manage.repair_duplicate_marker()
+                repair.repair_duplicate_marker(manage)
             self.assertEqual(menu.read_text(),original)
             self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
 
@@ -67,7 +67,7 @@ class MarkerRepairTests(unittest.TestCase):
             menu.write_text(broken)
             def change_menu(_): menu.write_text(broken+'\n// external change\n')
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
-                with self.assertRaises(RuntimeError): manage.repair_duplicate_marker()
+                with self.assertRaises(RuntimeError): repair.repair_duplicate_marker(manage)
             self.assertEqual(menu.read_text(),broken+'\n// external change\n')
 
     def test_manager_restores_both_markers_and_preserves_backup(self):
@@ -79,7 +79,7 @@ class MarkerRepairTests(unittest.TestCase):
             (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
                 self.assertIn('restore_both',[action for action,_ in repair.plan(manage.check_installation())])
-                manage.repair_missing_both()
+                repair.repair_missing_both(manage)
             self.assertEqual(menu.read_text().replace(menu_store.START,'').replace(menu_store.END,''),raw)
             self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
 
@@ -92,7 +92,7 @@ class MarkerRepairTests(unittest.TestCase):
             (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
             def change_menu(_): menu.write_text(raw+'\n// external change\n')
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
-                with self.assertRaises(RuntimeError): manage.repair_missing_both()
+                with self.assertRaises(RuntimeError): repair.repair_missing_both(manage)
             self.assertEqual(menu.read_text(),raw+'\n// external change\n')
 
     def test_manager_reports_and_restores_begin_marker_with_backup(self):
@@ -104,7 +104,7 @@ class MarkerRepairTests(unittest.TestCase):
             (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
                 self.assertIn('restore_begin',[action for action,_ in repair.plan(manage.check_installation())])
-                manage.repair_missing_begin()
+                repair.repair_missing_begin(manage)
             self.assertEqual(menu.read_text().replace(menu_store.START,''),raw)
             self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
 
@@ -117,7 +117,7 @@ class MarkerRepairTests(unittest.TestCase):
             (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
             def change_menu(_): menu.write_text(raw+'\n// external change\n')
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
-                with self.assertRaises(RuntimeError): manage.repair_missing_begin()
+                with self.assertRaises(RuntimeError): repair.repair_missing_begin(manage)
             self.assertEqual(menu.read_text(),raw+'\n// external change\n')
 
     def test_manager_reports_and_restores_marker_with_backup(self):
@@ -130,7 +130,7 @@ class MarkerRepairTests(unittest.TestCase):
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
                 report=manage.check_installation()
                 self.assertIn('restore_end',[action for action,_ in repair.plan(report)])
-                manage.repair_missing_end()
+                repair.repair_missing_end(manage)
             self.assertEqual(menu.read_text().replace(menu_store.END,''),raw)
             self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
             self.assertFalse((base/'operation.json').exists())
@@ -144,5 +144,5 @@ class MarkerRepairTests(unittest.TestCase):
             (base/'installation.json').write_text(json.dumps({'record_format':1,'history':[],'menu_entries':dict.fromkeys(entries,'old')}))
             def change_menu(_): menu.write_text(raw+'\n// external change\n')
             with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
-                with self.assertRaises(RuntimeError): manage.repair_missing_end()
+                with self.assertRaises(RuntimeError): repair.repair_missing_end(manage)
             self.assertEqual(menu.read_text(),raw+'\n// external change\n')

@@ -3,6 +3,7 @@
 import base64, datetime, fcntl, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, uuid
 from pathlib import Path
 import menu_store
+import repair
 
 HOME=Path.home()
 CONFIG=Path(os.environ.get('XDG_CONFIG_HOME',HOME/'.config'))
@@ -127,7 +128,7 @@ class Transaction:
 
     def write(self, name, data, mode=0o600, expected=UNSET):
         path = self.targets[name]
-        before = read_file(path)
+        before = menu_store.retrieve(path, format='bytes') if name=='menu' else read_file(path)
         if expected is not UNSET and before != expected:
             raise RuntimeError(f'{path} changed since it was inspected')
         previous_mode = (path.stat().st_mode & 0o777) if before is not None else None
@@ -135,7 +136,7 @@ class Transaction:
                   'before_mode': previous_mode, 'before_hash': digest(before), 'after_hash': digest(data)}
         self.data['changes'].append(change)
         write_record(self.journal, self.data)
-        if digest(read_file(path)) != change['before_hash']:
+        if digest(menu_store.retrieve(path, format='bytes') if name=='menu' else read_file(path)) != change['before_hash']:
             raise RuntimeError(f'{path} changed during the operation')
         replace_file(path, data, mode)
 
@@ -157,49 +158,6 @@ def acquire_lock(base):
     except BaseException:
         file.close(); raise RuntimeError('Another extension operation is running')
     return file
-
-
-def recover_operation(base, targets):
-    """Undo a recorded operation only when every current target is recognized."""
-    lock=acquire_lock(base)
-    try:
-        return _recover(base,targets)
-    finally:
-        lock.close()
-
-
-def _recover(base, targets):
-    journal = Path(base) / 'operation.json'
-    data = load_record(journal)
-    if data is None:
-        return False
-    changes = data.get('changes')
-    if not isinstance(changes, list): raise ValueError('Invalid recovery journal')
-    if data.get('state') == 'complete':
-        journal.unlink()
-        return True
-    # Work backwards; preflight every target before changing any of them.
-    virtual = {}
-    restores = []
-    for change in reversed(changes):
-        name = change.get('target')
-        if name not in targets: raise ValueError('Journal names an unknown target')
-        path = Path(targets[name])
-        current = virtual[name] if name in virtual else read_file(path)
-        try:
-            before = None if change['before'] is None else base64.b64decode(change['before'], validate=True)
-        except (KeyError, ValueError, TypeError) as error:
-            raise ValueError('Invalid recovery snapshot') from error
-        if digest(before) != change.get('before_hash'):
-            raise ValueError('Recovery snapshot checksum mismatch')
-        if digest(current) not in (change.get('before_hash'), change.get('after_hash')):
-            raise RuntimeError(f'{path} changed since the interrupted operation; recovery requires inspection')
-        virtual[name] = before
-        restores.append((path, before, change.get('before_mode') or 0o600))
-    for path, before, mode in restores:
-        replace_file(path, before, mode)
-    journal.unlink()
-    return True
 
 
 def targets():
@@ -226,7 +184,7 @@ def check_installation():
     if (BASE/'operation.json').exists(): findings.append(('interrupted','An unfinished operation needs recovery'))
     if MENU.is_symlink(): findings.append(('menu_unsafe','Menu is a symlink'))
     elif MENU.exists():
-        raw=MENU.read_text()
+        raw=menu_store.retrieve(MENU)
         try:
             menu_store.clean(raw)
             if menu_store.START not in raw: findings.append(('menu_missing','Managed menu section is absent'))
@@ -241,23 +199,7 @@ def check_installation():
                         elif hashlib.sha256(json.dumps(current[key],sort_keys=True,ensure_ascii=False).encode()).hexdigest()!=fingerprint:
                             findings.append(('entry_changed',key))
         except ValueError as exc:
-            proposal=menu_store.missing_end_proposal(raw,record.get('menu_entries') if record else None)
-            if proposal:
-                findings.append(('missing_end_marker','Proposed placement: immediately after '+proposal[1]))
-            else:
-                proposal=menu_store.missing_begin_proposal(raw,record.get('menu_entries') if record else None)
-                if proposal: findings.append(('missing_begin_marker','Proposed placement: immediately before '+proposal[1]))
-                else:
-                    proposal=menu_store.missing_both_proposal(raw,record.get('menu_entries') if record else None)
-                    if proposal: findings.append(('missing_both_markers','Proposed section: '+proposal[1]+' through '+proposal[2]))
-                    else:
-                        proposal=menu_store.duplicate_marker_proposal(raw)
-                        if proposal: findings.append(('duplicate_marker','Remove one adjacent duplicate '+proposal[1]+' marker'))
-                        elif menu_store.duplicate_section_proposal(raw) is not None:
-                            findings.append(('duplicate_section','Remove the second matching managed section'))
-                        elif menu_store.duplicate_sections_differ(raw):
-                            findings.append(('duplicate_sections_differ','Managed sections have different contents; inspection is required'))
-                        else: findings.append(('menu_invalid',str(exc)))
+            findings.append(repair.analyze_invalid_menu(raw,record,exc))
     else: findings.append(('menu_missing','Menu file is absent'))
     if record:
         for name in HELPERS:
@@ -291,118 +233,11 @@ def backup(path):
         if BASE.is_symlink() or folder.is_symlink(): raise RuntimeError('Unsafe backup location')
         folder.mkdir(parents=True,exist_ok=True)
         target=folder/('menu-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.jsonc')
-        shutil.copy2(path,target); print('Menu backup:',target)
-
-def repair_missing_end():
-    """Recheck and insert the missing marker without changing menu entries."""
-    if BASE.is_symlink() or MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
-    if (BASE/'operation.json').exists(): raise RuntimeError('Recover the unfinished operation first')
-    original=read_file(MENU)
-    if original is None: raise RuntimeError('Menu file is missing')
-    raw=original.decode()
-    record=load_record(BASE/'installation.json')
-    proposal=menu_store.missing_end_proposal(raw,record.get('menu_entries') if record else None)
-    if not proposal: raise RuntimeError('Marker placement is no longer clear; menu left unchanged')
-    backup(MENU)
-    tx=Transaction(BASE,targets(),'repair-marker')
-    try:
-        tx.write('menu',proposal[0].encode(),expected=original)
-        menu_store.clean(MENU.read_text())
-        tx.finish()
-    except BaseException:
-        tx.close()
-        try: recover_operation(BASE,targets())
-        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
-        raise
-    print('Restored end marker after '+proposal[1])
-
-def repair_missing_begin():
-    """Recheck and insert the missing begin marker without changing entries."""
-    if BASE.is_symlink() or MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
-    if (BASE/'operation.json').exists(): raise RuntimeError('Recover the unfinished operation first')
-    original=read_file(MENU)
-    if original is None: raise RuntimeError('Menu file is missing')
-    record=load_record(BASE/'installation.json')
-    proposal=menu_store.missing_begin_proposal(original.decode(),record.get('menu_entries') if record else None)
-    if not proposal: raise RuntimeError('Marker placement is no longer clear; menu left unchanged')
-    backup(MENU)
-    tx=Transaction(BASE,targets(),'repair-marker')
-    try:
-        tx.write('menu',proposal[0].encode(),expected=original)
-        menu_store.clean(MENU.read_text())
-        tx.finish()
-    except BaseException:
-        tx.close()
-        try: recover_operation(BASE,targets())
-        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
-        raise
-    print('Restored begin marker before '+proposal[1])
-
-def repair_missing_both():
-    """Restore both markers only after validating their proposed boundaries."""
-    if BASE.is_symlink() or MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
-    if (BASE/'operation.json').exists(): raise RuntimeError('Recover the unfinished operation first')
-    original=read_file(MENU)
-    if original is None: raise RuntimeError('Menu file is missing')
-    record=load_record(BASE/'installation.json')
-    proposal=menu_store.missing_both_proposal(original.decode(),record.get('menu_entries') if record else None)
-    if not proposal: raise RuntimeError('Marker placement is no longer clear; menu left unchanged')
-    backup(MENU)
-    tx=Transaction(BASE,targets(),'repair-markers')
-    try:
-        tx.write('menu',proposal[0].encode(),expected=original)
-        menu_store.clean(MENU.read_text())
-        tx.finish()
-    except BaseException:
-        tx.close()
-        try: recover_operation(BASE,targets())
-        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
-        raise
-    print('Restored markers around '+proposal[1]+' through '+proposal[2])
-
-def repair_duplicate_marker():
-    """Remove an adjacent duplicate marker after rechecking the menu."""
-    if BASE.is_symlink() or MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
-    if (BASE/'operation.json').exists(): raise RuntimeError('Recover the unfinished operation first')
-    original=read_file(MENU)
-    if original is None: raise RuntimeError('Menu file is missing')
-    proposal=menu_store.duplicate_marker_proposal(original.decode())
-    if not proposal: raise RuntimeError('Duplicate marker is no longer clear; menu left unchanged')
-    backup(MENU)
-    tx=Transaction(BASE,targets(),'repair-marker')
-    try:
-        tx.write('menu',proposal[0].encode(),expected=original)
-        menu_store.clean(MENU.read_text())
-        menu_store.parse(MENU.read_text())
-        tx.finish()
-    except BaseException:
-        tx.close()
-        try: recover_operation(BASE,targets())
-        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
-        raise
-    print('Removed adjacent duplicate '+proposal[1]+' marker')
-
-def repair_duplicate_section():
-    """Remove the second identical section after rechecking the menu."""
-    if BASE.is_symlink() or MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
-    if (BASE/'operation.json').exists(): raise RuntimeError('Recover the unfinished operation first')
-    original=read_file(MENU)
-    if original is None: raise RuntimeError('Menu file is missing')
-    proposal=menu_store.duplicate_section_proposal(original.decode())
-    if proposal is None: raise RuntimeError('Duplicate sections are no longer identical or safe; menu left unchanged')
-    backup(MENU)
-    tx=Transaction(BASE,targets(),'repair-section')
-    try:
-        tx.write('menu',proposal.encode(),expected=original)
-        menu_store.clean(MENU.read_text())
-        menu_store.parse(MENU.read_text())
-        tx.finish()
-    except BaseException:
-        tx.close()
-        try: recover_operation(BASE,targets())
-        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
-        raise
-    print('Removed second matching managed section')
+        data=menu_store.retrieve(path,format='bytes')
+        if data is None: raise RuntimeError('Menu disappeared before it could be backed up')
+        with target.open('xb') as file: file.write(data)
+        shutil.copystat(path,target)
+        print('Menu backup:',target)
 
 def build_entry_details(entries, catalog_data, runner):
     """Record generated extension rows only when catalog and row agree."""
@@ -432,7 +267,7 @@ def install(kind='install'):
     if BASE.is_symlink(): raise RuntimeError('Installation directory is a symlink; refusing installation')
     if MENU.is_symlink(): raise RuntimeError('Menu file is a symlink; refusing to replace it')
     if (BASE/'operation.json').exists(): raise RuntimeError('An unfinished operation exists; run ./install.sh --repair')
-    original_menu=read_file(MENU)
+    original_menu=menu_store.retrieve(MENU, format='bytes')
     raw=original_menu.decode() if original_menu is not None else '{}\n'
     menu_store.clean(raw)
     import catalog
@@ -466,14 +301,14 @@ def install(kind='install'):
         tx.write('catalog',(json.dumps(data,ensure_ascii=False,indent=2)+'\n').encode())
         tx.write('menu',result.encode(),expected=original_menu)
         tx.write('record',(json.dumps(record,ensure_ascii=False,separators=(',',':'))+'\n').encode())
-        if MENU.read_text()!=result or menu_store.parse(result).get(menu_store.PREFIX) is None:
+        if menu_store.retrieve(MENU)!=result or menu_store.parse(result).get(menu_store.PREFIX) is None:
             raise RuntimeError('Installation verification failed')
         failures=[item for item in check_installation()['findings'] if item[0]!='interrupted']
         if failures: raise RuntimeError('Installation verification failed: '+str(failures[0]))
         tx.finish()
     except BaseException:
         tx.close()
-        try: recover_operation(BASE,targets())
+        try: repair.recover_operation(sys.modules[__name__],BASE,targets())
         except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
         raise
     print(f'Installed {len(entries)} menu entries in {MENU}')
@@ -490,7 +325,7 @@ def uninstall():
     cleaned=None
     original_menu=None
     if MENU.exists():
-        original_menu=read_file(MENU)
+        original_menu=menu_store.retrieve(MENU, format='bytes')
         raw=original_menu.decode()
         # Validate even when markers are missing, so a damaged section or an
         # unmanaged collision never causes us to remove helpers still in use.
@@ -517,7 +352,7 @@ def uninstall():
         tx.finish()
     except BaseException:
         tx.close()
-        try: recover_operation(BASE,targets())
+        try: repair.recover_operation(sys.modules[__name__],BASE,targets())
         except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
         raise
     if cleaned is not None: print('Managed menu entries removed.')
@@ -560,7 +395,7 @@ if __name__=='__main__':
             uninstall()
             offer_source_removal()
         elif action=='reinstall':
-            if not (BASE/'installation.json').exists() and not (MENU.exists() and menu_store.START in MENU.read_text()):
+            if not (BASE/'installation.json').exists() and not (MENU.exists() and menu_store.START in menu_store.retrieve(MENU)):
                 raise RuntimeError('No existing installation found to reinstall')
             install('reinstall')
         elif action=='repair':

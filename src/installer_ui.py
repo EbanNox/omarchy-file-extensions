@@ -49,7 +49,7 @@ def select_repairs(actions):
 def select(manager):
     report=manager.check_installation()
     record=report['record']
-    old_menu=manager.MENU.exists() and manager.menu_store.START in manager.MENU.read_text(errors='replace') if not manager.MENU.is_symlink() else False
+    old_menu=manager.MENU.exists() and manager.menu_store.START in manager.menu_store.retrieve(manager.MENU, errors='replace') if not manager.MENU.is_symlink() else False
     installed=bool(record or old_menu)
     installed_version=record.get('project_version') if record else None
     def version(value):

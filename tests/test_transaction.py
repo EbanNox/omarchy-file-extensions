@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 import manage
+import repair
 
 
 class TransactionTests(unittest.TestCase):
@@ -15,7 +16,7 @@ class TransactionTests(unittest.TestCase):
             tx=manage.Transaction(base,targets,'install')
             tx.write('menu',b'new'); tx.write('helper',b'created')
             tx.close()
-            self.assertTrue(manage.recover_operation(base,targets))
+            self.assertTrue(repair.recover_operation(manage,base,targets))
             self.assertEqual(menu.read_bytes(),b'old')
             self.assertFalse(helper.exists())
             self.assertFalse((base/'operation.json').exists())
@@ -29,7 +30,7 @@ class TransactionTests(unittest.TestCase):
             tx.write('first',b'new-one'); tx.write('second',b'new-two')
             tx.close()
             first.write_bytes(b'external')
-            with self.assertRaises(RuntimeError): manage.recover_operation(base,targets)
+            with self.assertRaises(RuntimeError): repair.recover_operation(manage,base,targets)
             self.assertEqual(second.read_bytes(),b'new-two')
             self.assertEqual(first.read_bytes(),b'external')
             self.assertTrue((base/'operation.json').exists())
@@ -41,7 +42,7 @@ class TransactionTests(unittest.TestCase):
             tx.write('file',b'new')
             tx.close()
             path.write_bytes(b'old')
-            manage.recover_operation(base,{'file':path})
+            repair.recover_operation(manage,base,{'file':path})
             self.assertEqual(path.read_bytes(),b'old')
 
     def test_write_refuses_change_since_menu_inspection(self):
@@ -51,7 +52,7 @@ class TransactionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): tx.write('menu',b'ours',expected=b'previous')
             self.assertEqual(path.read_bytes(),b'changed')
             tx.close()
-            manage.recover_operation(base,{'menu':path})
+            repair.recover_operation(manage,base,{'menu':path})
 
     def test_second_operation_cannot_take_active_lock(self):
         with tempfile.TemporaryDirectory() as root:
@@ -59,4 +60,4 @@ class TransactionTests(unittest.TestCase):
             tx=manage.Transaction(base,{'menu':path},'install')
             with self.assertRaises(RuntimeError): manage.Transaction(base,{'menu':path},'install')
             tx.close()
-            manage.recover_operation(base,{'menu':path})
+            repair.recover_operation(manage,base,{'menu':path})
