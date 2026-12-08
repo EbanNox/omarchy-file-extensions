@@ -34,8 +34,8 @@ def group(mime):
 
 def catalog():
     candidates=collections.defaultdict(list)
-    files=[Path('/usr/share/mime/globs2'),HOME/'.local/share/mime/globs2']
-    for path in files:
+    mime_files=[Path('/usr/share/mime/globs2'),HOME/'.local/share/mime/globs2']
+    for path in mime_files:
         if not path.exists(): continue
         for line in path.read_text(errors='replace').splitlines():
             if line.startswith('#'): continue
@@ -53,7 +53,7 @@ def catalog():
     return dict(sorted(out.items()))
 
 def key(s): return hashlib.sha256(s.encode()).hexdigest()[:16]
-def generate():
+def generate(persist=True):
     data=catalog(); groups=collections.defaultdict(lambda: collections.defaultdict(list))
     for ext,info in data.items(): groups[info['group'][0]][info['group'][1]].append(ext)
     menu={}
@@ -72,9 +72,11 @@ def generate():
                 info=data[ext]; eid=s+'.e'+key(ext)
                 note=info['mime'] + ('; multiple possible types' if info['alternatives'] else '')
                 menu[eid]={'label':ext,'description':note,'action':action('extension',ext)}
-    BASE.mkdir(parents=True,exist_ok=True)
-    DATA.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
-    return menu
+    if persist:
+        BASE.mkdir(parents=True,exist_ok=True)
+        DATA.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
+        return menu
+    return menu,data
 
 def dialog(*args):
     return subprocess.run(['zenity',*args],text=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
@@ -132,10 +134,8 @@ if __name__=='__main__':
         if sys.argv[1]=='generate': print(json.dumps(generate(),ensure_ascii=False))
         elif sys.argv[1]=='choose': choose(sys.argv[2],sys.argv[3])
         elif sys.argv[1]=='refresh':
-            raw=MENU.read_text() if MENU.exists() else '{}\n'
-            menu_store.clean(raw)  # Refuse conflicts before generating data.
-            entries=generate()
-            menu_store.write_atomic(MENU,menu_store.merge(raw,entries))
+            import manage
+            manage.refresh()
             dialog('--info','--title=File Extensions','--text=Catalog refreshed from the system MIME database.')
         else: raise ValueError('Unknown command')
     except Exception as exc:

@@ -1,5 +1,7 @@
 # File Extensions for Omarchy
 
+The current project version is recorded in [VERSION](VERSION).
+
 Choose default applications for file types from **Super + Space → Setup → Defaults → File Extensions**. Browse categories such as Media → Audio or Video, Documents, Archives, and Text and Code. Choose an individual extension or use **Set all** at the top of a group.
 
 This is a community **menu extension**, not an official Omarchy shell plugin. It uses Omarchy's user menu extension file; it does not modify `/usr/share/omarchy` or install packages. The chooser lists installed desktop applications. Pick one that supports the files you want to open.
@@ -31,6 +33,16 @@ git clone https://github.com/EbanNox/omarchy-file-extensions.git && cd omarchy-f
 
 Run it as your normal user, **without sudo**. It backs up and merges your existing menu file, preserves other entries and comments, and refuses conflicting unmanaged File Extensions entries rather than overwriting them. Running it again updates its own managed section. The menu normally reloads automatically; if needed run `omarchy menu refresh`.
 
+The installer opens a keyboard-driven menu. Use the arrow keys to select an action and Enter to start it. The direct commands are:
+
+```bash
+./install.sh --install    # Install or update without the menu
+./install.sh --repair     # Inspect and select available repairs (-r also works)
+./install.sh --reinstall  # Rebuild an existing installation (-re also works)
+```
+
+The installer records its files and menu entries, verifies its work, and uses an operation journal to help recover interrupted changes. Existing unversioned managed installations can be updated. Repair can restore an interrupted operation or rebuild missing or changed managed files and entries; it does not automatically resolve every damaged or ambiguous menu. If another program changed a file after an interrupted operation, recovery stops for inspection rather than overwriting that change. The compatibility check looks for known prerequisites and the Omarchy menu-extension interface; it cannot guarantee compatibility with future changes.
+
 There is no root access or background service involved.
 
 ## Use
@@ -52,7 +64,9 @@ From the cloned repository:
 ./uninstall.sh
 ```
 
-This removes only the managed menu entries, after backing up the menu. It deliberately keeps previously chosen file associations, the installed helper, generated data, and backups. To revert an association, use the menu before uninstalling or carefully restore an appropriate `mimeapps.list` backup. Backups may contain personal application choices; review them before sharing.
+This removes the managed menu entries after backing up the menu, along with the installed helpers and generated catalog. It keeps previously chosen file associations, backups, and the cloned repository. If the menu is damaged or contains conflicting unmanaged entries, removal stops rather than guessing what to remove. To revert an association, use the menu before uninstalling or carefully restore an appropriate `mimeapps.list` backup. Backups may contain personal application choices; review them before sharing.
+
+When run in a terminal, uninstall offers an optional source-checkout deletion after the extension is removed. Keeping the checkout is the default. Deleting it also removes its Git history, local changes and ignored files. Installation history is retained with backups.
 
 ## Develop and test
 

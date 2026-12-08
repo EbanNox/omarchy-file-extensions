@@ -10,7 +10,13 @@ def parse(raw):
     # Adapted from Omarchy's MenuModel.js; see THIRD-PARTY-NOTICES.
     raw=re.sub(r'^\s*//[^\n]*(\n|$)', '', raw, flags=re.MULTILINE)
     raw=re.sub(r',(\s*[}\]])',r'\1',raw)
-    data=json.loads(raw)
+    def unique_pairs(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result: raise ValueError(f'Duplicate menu key: {key}')
+            result[key]=value
+        return result
+    data=json.loads(raw,object_pairs_hook=unique_pairs)
     if not isinstance(data,dict): raise ValueError('Menu must be a JSON object')
     if 'items' in data and isinstance(data['items'],dict):
         raise ValueError('The wrapped items menu format is not supported yet; menu left unchanged')
@@ -20,7 +26,13 @@ def clean(raw):
     if raw.count(START)!=raw.count(END) or raw.count(START)>1:
         raise ValueError('Incomplete or duplicate managed section; menu left unchanged')
     if START in raw:
-        a=raw.index(START); b=raw.index(END,a)+len(END)
+        a=raw.index(START)
+        try: end=raw.index(END,a)
+        except ValueError: raise ValueError('Managed section markers are out of order; menu left unchanged')
+        inside=raw[a+len(START):end]
+        if re.search(r'^\s*//\s*(?:BEGIN|END)\s+(?!omarchy-file-extensions\b)',inside,re.MULTILINE):
+            raise ValueError('Another marked section is nested inside File Extensions; menu left unchanged')
+        b=end+len(END)
         if a and raw[a-1]=='\n': a-=1
         raw=raw[:a]+raw[b:]
     data=parse(raw)
