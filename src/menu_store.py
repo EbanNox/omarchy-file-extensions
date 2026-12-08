@@ -148,6 +148,20 @@ def missing_both_proposal(raw, tracked_keys):
         return repaired,key,last
     return None
 
+def duplicate_marker_proposal(raw):
+    """Remove one adjacent duplicate only if the resulting menu is valid."""
+    for marker,other,label in ((START,END,'begin'),(END,START,'end')):
+        if raw.count(marker)!=2 or raw.count(other)!=1 or marker+marker not in raw:
+            continue
+        proposed=raw.replace(marker+marker,marker,1)
+        try:
+            clean(proposed)
+            parse(proposed)
+        except ValueError:
+            continue
+        return proposed,label
+    return None
+
 def merge(raw, entries):
     raw,data=clean(raw)
     pos=raw.find('{')

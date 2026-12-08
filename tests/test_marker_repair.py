@@ -12,6 +12,29 @@ import repair
 
 
 class MarkerRepairTests(unittest.TestCase):
+    def test_duplicate_marker_repair_reports_and_preserves_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            original=menu_store.merge('{"other":{}}',{menu_store.PREFIX:{'label':'Edited'}})
+            broken=original.replace(menu_store.START,menu_store.START+menu_store.START)
+            menu.write_text(broken)
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu):
+                self.assertIn('remove_duplicate_marker',[action for action,_ in repair.plan(manage.check_installation())])
+                manage.repair_duplicate_marker()
+            self.assertEqual(menu.read_text(),original)
+            self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
+
+    def test_duplicate_marker_repair_refuses_concurrent_menu_change(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            original=menu_store.merge('{}',{menu_store.PREFIX:{}})
+            broken=original.replace(menu_store.END,menu_store.END+menu_store.END)
+            menu.write_text(broken)
+            def change_menu(_): menu.write_text(broken+'\n// external change\n')
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'backup',side_effect=change_menu):
+                with self.assertRaises(RuntimeError): manage.repair_duplicate_marker()
+            self.assertEqual(menu.read_text(),broken+'\n// external change\n')
+
     def test_manager_restores_both_markers_and_preserves_backup(self):
         with tempfile.TemporaryDirectory() as root:
             base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'

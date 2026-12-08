@@ -89,5 +89,18 @@ class MenuTests(unittest.TestCase):
         self.assertIsNone(menu_store.missing_both_proposal(raw,{menu_store.PREFIX:'old'}))
         nested=raw.replace('  "'+menu_store.PREFIX+'.custom"','  // BEGIN another-extension\n  "'+menu_store.PREFIX+'.custom"')
         self.assertIsNone(menu_store.missing_both_proposal(nested,dict.fromkeys(entries,'old')))
+    def test_adjacent_duplicate_marker_proposals_preserve_section(self):
+        original=menu_store.merge('{"other":{}}',{menu_store.PREFIX:{'label':'Edited'}})
+        for marker,label in ((menu_store.START,'begin'),(menu_store.END,'end')):
+            broken=original.replace(marker,marker+marker)
+            self.assertEqual(menu_store.duplicate_marker_proposal(broken),(original,label))
+    def test_duplicate_marker_repair_declines_ambiguous_or_invalid_cases(self):
+        original=menu_store.merge('{}',{menu_store.PREFIX:{}})
+        separated=original.replace(menu_store.START,menu_store.START+'  // unrelated comment\n'+menu_store.START)
+        self.assertIsNone(menu_store.duplicate_marker_proposal(separated))
+        duplicate_sections=original.replace(menu_store.START,menu_store.START+menu_store.START).replace(menu_store.END,menu_store.END+menu_store.END)
+        self.assertIsNone(menu_store.duplicate_marker_proposal(duplicate_sections))
+        malformed=original.replace(menu_store.START,menu_store.START+menu_store.START)+' broken'
+        self.assertIsNone(menu_store.duplicate_marker_proposal(malformed))
 
 if __name__=='__main__': unittest.main()
