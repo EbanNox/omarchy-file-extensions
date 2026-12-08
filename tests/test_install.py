@@ -1,4 +1,6 @@
 import json
+import hashlib
+import shlex
 import sys
 import tempfile
 import types
@@ -11,6 +13,39 @@ import menu_store
 
 
 class InstallTests(unittest.TestCase):
+    def test_record_details_for_generated_entry_and_refresh_older_record(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data with spaces'; base.mkdir(); menu=Path(root)/'menu.jsonc'
+            menu.write_text('{}')
+            (base/'installation.json').write_text(json.dumps({'record_format':1,'project_version':'0.1.0','history':[{'old':True}]}))
+            digest=lambda value: hashlib.sha256(value.encode()).hexdigest()[:16]
+            extension='.7z'; category='Archives'; subcategory='Compressed files'
+            entry=menu_store.PREFIX+'.c'+digest(category)+'.s'+digest(subcategory)+'.e'+digest(extension)
+            row={'label':extension,'description':'application/x-7z-compressed',
+                 'action':shlex.join([str(base/'catalog.py'),'choose','extension',extension])}
+            data={extension:{'mime':'application/x-7z-compressed','group':[category,subcategory]}}
+            fake=types.SimpleNamespace(generate=lambda persist: ({menu_store.PREFIX:{'label':'Files'},entry:row},data))
+            with mock.patch.object(manage,'BASE',base), mock.patch.object(manage,'MENU',menu), mock.patch.object(manage,'check_compatibility'), mock.patch.dict(sys.modules,{'catalog':fake}):
+                manage.refresh()
+            record=json.loads((base/'installation.json').read_text())
+            details=record['entry_details'][entry]
+            self.assertEqual(details['extension_hash'],digest(extension))
+            self.assertEqual(details['mime_type'],'application/x-7z-compressed')
+            self.assertEqual(details['action'],{'kind':'choose_extension','extension':extension})
+            self.assertEqual(details['source'],'generated')
+            self.assertIn(entry,record['menu_entries'])
+            self.assertEqual(record['history'][0],{'old':True})
+
+    def test_unmatched_catalog_data_is_not_claimed_as_known(self):
+        digest=lambda value: hashlib.sha256(value.encode()).hexdigest()[:16]
+        ext='.7z'; category='Archives'; subgroup='Compressed files'
+        entry=menu_store.PREFIX+'.c'+digest(category)+'.s'+digest(subgroup)+'.e'+digest(ext)
+        data={ext:{'mime':'application/x-7z-compressed','group':[category,subgroup]}}
+        wrong={entry:{'label':ext,'action':'/tmp/catalog.py choose extension .other'}}
+        self.assertEqual(manage.build_entry_details(wrong,data,Path('/tmp/catalog.py')),{})
+        self.assertEqual(manage.build_entry_details({},data,Path('/tmp/catalog.py')),{})
+        self.assertEqual(manage.build_entry_details(wrong,{ext:{'mime':'application/x-7z-compressed'}},Path('/tmp/catalog.py')),{})
+
     def test_update_removes_recorded_old_modules(self):
         with tempfile.TemporaryDirectory() as root:
             base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu.jsonc'

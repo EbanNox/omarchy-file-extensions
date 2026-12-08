@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Install or remove user-owned Omarchy menu entries."""
-import base64, datetime, fcntl, hashlib, json, os, shutil, subprocess, sys, tempfile, uuid
+import base64, datetime, fcntl, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, uuid
 from pathlib import Path
 import menu_store
 
@@ -404,6 +404,29 @@ def repair_duplicate_section():
         raise
     print('Removed second matching managed section')
 
+def build_entry_details(entries, catalog_data, runner):
+    """Record generated extension rows only when catalog and row agree."""
+    details={}
+    if not isinstance(entries,dict) or not isinstance(catalog_data,dict): return details
+    def key(value): return hashlib.sha256(value.encode()).hexdigest()[:16]
+    for extension,info in catalog_data.items():
+        if not isinstance(extension,str) or not isinstance(info,dict): continue
+        group=info.get('group'); mime=info.get('mime')
+        if not isinstance(group,(list,tuple)) or len(group)!=2 or not all(isinstance(item,str) for item in group): continue
+        if not isinstance(mime,str) or not mime: continue
+        category,subcategory=group
+        extension_hash=key(extension)
+        entry_key=menu_store.PREFIX+'.c'+key(category)+'.s'+key(subcategory)+'.e'+extension_hash
+        row=entries.get(entry_key)
+        if not isinstance(row,dict) or row.get('label')!=extension: continue
+        try: action=shlex.split(row.get('action',''))
+        except (ValueError,TypeError): continue
+        if action!=[str(runner),'choose','extension',extension]: continue
+        details[entry_key]={'kind':'extension','extension':extension,'extension_hash':extension_hash,
+                            'category':category,'subcategory':subcategory,'mime_type':mime,
+                            'action':{'kind':'choose_extension','extension':extension},'source':'generated'}
+    return details
+
 def install(kind='install'):
     check_compatibility()
     if BASE.is_symlink(): raise RuntimeError('Installation directory is a symlink; refusing installation')
@@ -424,6 +447,7 @@ def install(kind='install'):
         if installed>available: raise RuntimeError('Installed version is newer than this installer; downgrade refused')
     record={'record_format':1,'project_version':VERSION,'installation_id':previous.get('installation_id',uuid.uuid4().hex) if previous else uuid.uuid4().hex,
             'state':'complete','menu_entries':{key:hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False).encode()).hexdigest() for key,value in entries.items()},
+            'entry_details':build_entry_details(entries,data,BASE/'catalog.py'),
             'installed_files':list(HELPERS)+['catalog.json','VERSION'],
             'file_fingerprints':{name:hashlib.sha256((SOURCE/name).read_bytes()).hexdigest() for name in HELPERS},
             'history':previous.get('history',[]) if previous else []}
