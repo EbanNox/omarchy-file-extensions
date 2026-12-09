@@ -11,8 +11,8 @@ DATA_HOME=Path(os.environ.get('XDG_DATA_HOME',HOME/'.local/share'))
 BASE=Path(os.environ.get('EXTENSION_CATALOG_BASE',DATA_HOME/'omarchy-file-extensions'))
 MENU=Path(os.environ.get('EXTENSION_CATALOG_MENU',CONFIG/'omarchy/extensions/omarchy-menu.jsonc'))
 SOURCE=Path(__file__).resolve().parent
-HELPERS=('catalog.py','menu_store.py','manage.py','repair.py','installer_ui.py')
-LEGACY_HELPERS=('installation_store.py','transaction.py')
+HELPERS=('catalog.py','menu_store.py','manage.py','repair.py','ui_base.py')
+LEGACY_HELPERS=('installation_store.py','transaction.py','installer_ui.py')
 VERSION_FILE=(SOURCE/'VERSION') if (SOURCE/'VERSION').exists() else SOURCE.parent/'VERSION'
 VERSION=VERSION_FILE.read_text().strip() if VERSION_FILE.exists() else '0.1.0'
 
@@ -388,8 +388,8 @@ if __name__=='__main__':
         if len(sys.argv)!=2: raise RuntimeError('Usage: install.sh [--install|--repair|--reinstall]')
         action={'--install':'install','-r':'repair','--repair':'repair','-re':'reinstall','--reinstall':'reinstall'}.get(sys.argv[1],sys.argv[1])
         if action=='menu':
-            import installer_ui
-            action=installer_ui.select(sys.modules[__name__])
+            import ui_base
+            action=ui_base.select(sys.modules[__name__])
         if action=='install': install()
         elif action=='uninstall':
             uninstall()

@@ -1,10 +1,129 @@
 """Plan and apply explicitly selected, bounded repairs."""
 import base64
+import hashlib
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 import menu_store
+
+
+def inspect_entries(entries, record, catalog_data, runner):
+    """Compare extension clues and return findings without changing anything."""
+    if not isinstance(entries,(dict,list)) or not isinstance(catalog_data,dict):
+        return {'available':False,'reason':'Menu or catalog is not a valid object','findings':[]}
+    details=record.get('entry_details') if isinstance(record,dict) else None
+    if not isinstance(details,dict):
+        return {'available':False,'reason':'Detailed tracking data is unavailable','findings':[]}
+    known={ext for ext in catalog_data if isinstance(ext,str)}
+    for info in details.values():
+        if isinstance(info,dict) and isinstance(info.get('extension'),str): known.add(info['extension'])
+    hashes={}
+    for ext in known:
+        value=hashlib.sha256(ext.encode()).hexdigest()[:16]
+        hashes.setdefault(value,set()).add(ext)
+    pairs=list(entries.items()) if isinstance(entries,dict) else entries
+    if any(not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[0],str) for item in pairs):
+        return {'available':False,'reason':'Invalid menu entry list','findings':[]}
+    relevant=[(key,row) for key,row in pairs if key in details or (key.startswith(menu_store.PREFIX+'.') and re.search(r'\.e[0-9a-f]{16}$',key))]
+    counts={}
+    for key,_ in relevant: counts[key]=counts.get(key,0)+1
+    for key in details:
+        if not isinstance(key,str): return {'available':False,'reason':'Invalid tracked entry key','findings':[]}
+        if key not in counts: relevant.append((key,None))
+    observed=[]
+    occurrences={}
+    for key,row in relevant:
+        occurrences[key]=occurrences.get(key,0)+1
+        occurrence=occurrences[key]
+        ref=key if counts.get(key,0)<2 else key+' (occurrence '+str(occurrence)+')'
+        tracked=details.get(key); issues=[]; clues=set()
+        if counts.get(key,0)>1: issues.append('duplicate menu key ('+str(counts[key])+' occurrences)')
+        if not isinstance(row,dict):
+            observed.append({'key':key,'ref':ref,'occurrence':occurrence,'issues':issues+['tracked entry missing or invalid'],'clues':set(),'hash_candidates':[]}); continue
+        label=row.get('label')
+        if isinstance(label,str): clues.add(label)
+        else: issues.append('label missing or invalid')
+        try:
+            action_text=row.get('action')
+            command=shlex.split(action_text) if isinstance(action_text,str) else []
+        except (ValueError,TypeError): command=[]
+        action_ext=command[3] if len(command)==4 and command[:3]==[str(runner),'choose','extension'] else None
+        if action_ext is None: issues.append('action is not a recognized extension selection')
+        else:
+            clues.add(action_ext)
+            if label!=action_ext: issues.append('label and action select different extensions')
+        match=re.search(r'\.e([0-9a-f]{16})$',key)
+        candidates=sorted(hashes.get(match.group(1),())) if match else []
+        clues.update(candidates)
+        if not candidates: issues.append('entry hash has no known extension match')
+        elif len(candidates)>1: issues.append('entry hash matches multiple known extensions')
+        elif isinstance(label,str) and candidates[0]!=label: issues.append('entry hash and label identify different extensions')
+        if isinstance(tracked,dict):
+            expected=tracked.get('extension')
+            if isinstance(expected,str):
+                clues.add(expected)
+                if label!=expected: issues.append('label differs from tracked extension')
+                if action_ext!=expected: issues.append('action differs from tracked extension')
+                if tracked.get('action')!={'kind':'choose_extension','extension':expected}:
+                    issues.append('tracked action is missing or inconsistent')
+                expected_hash=hashlib.sha256(expected.encode()).hexdigest()[:16]
+                if not match or match.group(1)!=expected_hash or tracked.get('extension_hash')!=expected_hash:
+                    issues.append('entry or tracked hash differs from tracked extension')
+                current=catalog_data.get(expected)
+                if not isinstance(current,dict): issues.append('tracked extension is absent from the current catalog')
+                else:
+                    if current.get('mime')!=tracked.get('mime_type'): issues.append('catalog MIME type differs from tracking')
+                    group=current.get('group')
+                    if not isinstance(group,(list,tuple)) or list(group)!=[tracked.get('category'),tracked.get('subcategory')]:
+                        issues.append('catalog category differs from tracking')
+                    category=tracked.get('category'); subcategory=tracked.get('subcategory')
+                    if isinstance(category,str) and isinstance(subcategory,str):
+                        h=lambda value: hashlib.sha256(value.encode()).hexdigest()[:16]
+                        expected_key=menu_store.PREFIX+'.c'+h(category)+'.s'+h(subcategory)+'.e'+expected_hash
+                        if key!=expected_key: issues.append('entry key differs from tracked category and extension')
+                    mime=tracked.get('mime_type')
+                    if isinstance(mime,str) and row.get('description') not in (mime,mime+'; multiple possible types'):
+                        issues.append('description differs from tracked MIME type')
+            else: issues.append('tracked extension missing or invalid')
+        else: issues.append('detailed tracking is unavailable for this entry')
+        observed.append({'key':key,'ref':ref,'occurrence':occurrence,'issues':issues,'clues':clues,'hash_candidates':candidates})
+    by_clue={}; by_original={}
+    for item in observed:
+        by_original.setdefault(item['key'],set()).add(item['ref'])
+        for clue in item['clues']: by_clue.setdefault(clue,set()).add(item['ref'])
+    findings=[]
+    by_key={item['ref']:item for item in observed}
+    for item in observed:
+        if not item['issues']: continue
+        related=set(); pending=[item['ref']]; visited=set()
+        while pending:
+            current=pending.pop()
+            if current in visited: continue
+            visited.add(current)
+            for linked in by_original[by_key[current]['key']]:
+                if linked not in visited: pending.append(linked)
+            for clue in by_key[current]['clues']:
+                for linked in by_clue.get(clue,()):
+                    if linked not in visited: pending.append(linked)
+        related=visited-{item['ref']}
+        findings.append({'key':item['key'],'occurrence':item['occurrence'],'issues':item['issues'],
+                         'hash_candidates':item['hash_candidates'],'related_keys':sorted(related)})
+    return {'available':True,'reason':None,'findings':findings}
+
+
+def inspect_entry_information(manager):
+    """Request current data from its owner and inspect without writing files."""
+    try:
+        entries=manager.menu_store.retrieve(manager.MENU,format='entry_pairs')
+        record=manager.load_record(manager.BASE/'installation.json')
+        raw_catalog=manager.read_file(manager.BASE/'catalog.json')
+        if raw_catalog is None: return {'available':False,'reason':'Catalog is missing','findings':[]}
+        catalog_data=json.loads(raw_catalog)
+        return inspect_entries(entries,record,catalog_data,manager.BASE/'catalog.py')
+    except (OSError,ValueError,UnicodeError) as error:
+        return {'available':False,'reason':str(error),'findings':[]}
 
 
 def missing_end_proposal(raw, tracked_keys):
@@ -366,17 +485,32 @@ def run(manager):
     report = manager.check_installation()
     for code, detail in report['findings']:
         print(f'{code}: {detail}')
+    inspection=inspect_entry_information(manager)
+    if not inspection['available']:
+        print('Entry inspection unavailable:',inspection['reason'])
+    else:
+        for finding in inspection['findings']:
+            print('Entry:',finding['key'],'(occurrence '+str(finding['occurrence'])+')')
+            for issue in finding['issues']: print('  -',issue)
+            if finding['hash_candidates']: print('  Hash matches:',', '.join(finding['hash_candidates']))
+            if finding['related_keys']: print('  Related entries:',', '.join(finding['related_keys']))
     actions = plan(report)
     if not actions:
-        print('No automatic repairs available.' if report['findings'] else 'No problems detected by the available checks.')
-        return not report['findings']
+        if report['findings'] or inspection['findings']:
+            print('Findings require inspection; no automatic repairs are available.')
+            return False
+        if not inspection['available']:
+            print('Entry inspection could not be completed.')
+            return False
+        print('No problems detected by the available checks.')
+        return True
     print('\nAvailable repairs:')
     for index, (_, label) in enumerate(actions, 1): print(f'{index}. {label}')
     if not __import__('sys').stdin.isatty():
         raise RuntimeError('Repair selection requires an interactive terminal')
     if __import__('sys').stdout.isatty():
-        import installer_ui
-        selected=installer_ui.select_repairs(actions)
+        import ui_base
+        selected=ui_base.select_repairs(actions)
     else:
         selection = input('Enter repair numbers separated by spaces, or press Enter to cancel: ').split()
         try: selected = {int(item) for item in selection}
@@ -394,4 +528,7 @@ def run(manager):
         print(f'Completed: {label}')
     remaining = manager.check_installation()['findings']
     for code, detail in remaining: print(f'Remaining: {code}: {detail}')
-    return not remaining
+    updated=inspect_entry_information(manager)
+    if not updated['available']: print('Entry inspection unavailable after repair:',updated['reason'])
+    elif updated['findings']: print('Entry inspection still reports',len(updated['findings']),'finding(s).')
+    return not remaining and updated['available'] and not updated['findings']

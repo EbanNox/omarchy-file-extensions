@@ -6,10 +6,35 @@ START='  // BEGIN omarchy-file-extensions (managed; do not edit)\n'
 END='  // END omarchy-file-extensions\n'
 PREFIX='setup.default.file-extensions'
 
+def _json_text(raw):
+    # Strip line comments and trailing commas only outside JSON strings.
+    chars=list(raw); quoted=False; escaped=False; i=0
+    while i<len(chars):
+        char=chars[i]
+        if quoted:
+            if escaped: escaped=False
+            elif char=='\\': escaped=True
+            elif char=='"': quoted=False
+        elif char=='"': quoted=True
+        elif char=='/' and i+1<len(chars) and chars[i+1]=='/':
+            while i<len(chars) and chars[i]!='\n': chars[i]=' '; i+=1
+            continue
+        i+=1
+    quoted=False; escaped=False
+    for i,char in enumerate(chars):
+        if quoted:
+            if escaped: escaped=False
+            elif char=='\\': escaped=True
+            elif char=='"': quoted=False
+        elif char=='"': quoted=True
+        elif char==',':
+            following=i+1
+            while following<len(chars) and chars[following].isspace(): following+=1
+            if following<len(chars) and chars[following] in '}]': chars[i]=' '
+    return ''.join(chars)
+
 def parse(raw):
-    # Adapted from Omarchy's MenuModel.js; see THIRD-PARTY-NOTICES.
-    raw=re.sub(r'^\s*//[^\n]*(\n|$)', '', raw, flags=re.MULTILINE)
-    raw=re.sub(r',(\s*[}\]])',r'\1',raw)
+    raw=_json_text(raw)
     def unique_pairs(pairs):
         result={}
         for key,value in pairs:
@@ -21,6 +46,25 @@ def parse(raw):
     if 'items' in data and isinstance(data['items'],dict):
         raise ValueError('The wrapped items menu format is not supported yet; menu left unchanged')
     return data
+
+def parse_entry_pairs(raw):
+    """Return top-level entries in order, preserving repeated entry names."""
+    class Pairs(list): pass
+    def convert(value):
+        if isinstance(value,Pairs):
+            result={}
+            for key,item in value:
+                if key in result: raise ValueError(f'Duplicate nested key: {key}')
+                result[key]=convert(item)
+            return result
+        if isinstance(value,list): return [convert(item) for item in value]
+        return value
+    data=json.loads(_json_text(raw),object_pairs_hook=Pairs)
+    if not isinstance(data,Pairs): raise ValueError('Menu must be a JSON object')
+    result=[(key,convert(value)) for key,value in data]
+    if any(key=='items' and isinstance(value,dict) for key,value in result):
+        raise ValueError('The wrapped items menu format is not supported yet; menu left unchanged')
+    return result
 
 def clean(raw):
     if raw.count(START)!=raw.count(END) or raw.count(START)>1:
@@ -51,6 +95,7 @@ def retrieve(path, format='text', errors='strict'):
     text=raw.decode('utf-8',errors=errors)
     if format=='text': return text
     if format=='entries': return parse(text)
+    if format=='entry_pairs': return parse_entry_pairs(text)
     raise ValueError('Unknown menu retrieval format')
 
 def merge(raw, entries):

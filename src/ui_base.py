@@ -1,4 +1,4 @@
-"""Small keyboard-driven installer menu; plain CLI remains available."""
+"""Shared user-interface module; currently provides a terminal interface."""
 import curses
 import os
 import sys
@@ -79,8 +79,8 @@ def select(manager):
             screen.erase(); h,w=screen.getmaxyx()
             compact=h<16 or w<60
             lines=['╭──────────────────────────────────────────────────────────╮',
-                   '│  █▀▀ █ █   █▀▀   █▀▀ ▀▄▀ ▀█▀ █▀▀ █▄ █ █▀ █ █▀█ █▄ █ █▀ │',
-                   '│  █▀  █ █▄▄ ██▄   ██▄ █ █  █  ██▄ █ ▀█ ▄█ █ █▄█ █ ▀█ ▄█ │',
+                   '│  █▀▀ █ █   █▀▀   █▀▀ ▀▄▀ ▀█▀ █▀▀ █▄ █ █▀ █ █▀█ █▄ █ █▀   │',
+                   '│  █▀  █ █▄▄ ██▄   ██▄ █ █  █  ██▄ █ ▀█ ▄█ █ █▄█ █ ▀█ ▄█   │',
                    '│              F O R   O M A R C H Y                       │',
                    '╰──────────────────────────────────────────────────────────╯',
                    'FILE EXTENSIONS  v'+manager.VERSION,

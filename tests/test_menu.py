@@ -5,6 +5,18 @@ import menu_store
 import repair
 
 class MenuTests(unittest.TestCase):
+    def test_parser_preserves_punctuation_and_comment_text_inside_strings(self):
+        raw='''{
+          "other": {
+            "label": "hello, }",
+            "description": "a, ] and https://example.com/a//b",
+            "quoted": "escaped \\\" // still text, }",
+          }, // actual comment
+        }'''
+        data=menu_store.parse(raw)
+        self.assertEqual(data['other']['label'],'hello, }')
+        self.assertEqual(data['other']['description'],'a, ] and https://example.com/a//b')
+        self.assertEqual(data['other']['quoted'],'escaped " // still text, }')
     def test_retrieve_menu_in_requested_formats(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'menu.jsonc'
