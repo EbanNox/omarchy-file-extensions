@@ -173,6 +173,44 @@ class EntryInspectionTests(unittest.TestCase):
         self.assertTrue(case['unresolved_questions'])
         self.assertEqual((entries,record,data),before)
 
+    def test_planner_proposes_both_sides_of_swap_without_mutating_evidence(self):
+        runner=Path('/tmp/catalog.py')
+        entries,record,data,keys=self.make_data(runner)
+        for left,right in (('.7z','.rar123'),('.rar123','.7z')):
+            entries[keys[left]]['label']=right
+            entries[keys[left]]['action']=shlex.join([str(runner),'choose','extension',right])
+        investigation=repair.investigate_entries(entries,record,data,runner)
+        before=copy.deepcopy(investigation)
+        result=repair.plan_investigation(investigation)
+        self.assertTrue(result['available'])
+        plans=result['cases'][0]
+        tracked=next(item for item in plans['candidates'] if 'tracking' in item['basis'])
+        self.assertEqual({(item['key'],item['field']) for item in tracked['changes']},
+                         {(key,field) for key in keys.values() for field in ('label','action_extension')})
+        self.assertTrue(any('Different clues' in text for text in plans['unresolved']))
+        self.assertEqual(investigation,before)
+
+    def test_planner_keeps_hash_and_tracking_disagreement_as_alternatives(self):
+        runner=Path('/tmp/catalog.py')
+        entries,record,data,keys=self.make_data(runner)
+        entries[keys['.7z']]['label']='.rar123'
+        record['entry_details'][keys['.7z']]['extension']='.rar123'
+        investigation=repair.investigate_entries(entries,record,data,runner)
+        result=repair.plan_investigation(investigation)
+        plans=result['cases'][0]
+        self.assertGreaterEqual(len(plans['candidates']),2)
+        self.assertTrue(any('Different clues' in text for text in plans['unresolved']))
+        self.assertTrue(any('collision' in concern.lower() for item in plans['candidates'] for concern in item['concerns']))
+
+    def test_planner_reports_missing_evidence_and_unrecognized_actions(self):
+        runner=Path('/tmp/catalog.py')
+        entries,_,_,keys=self.make_data(runner)
+        entries[keys['.7z']]['action']='unknown command'
+        investigation=repair.investigate_entries(entries,None,None,runner)
+        plans=repair.plan_investigation(investigation)['cases']
+        self.assertTrue(plans)
+        self.assertTrue(any('unrecognized action' in concern.lower() for plan in plans for candidate in plan['candidates'] for concern in candidate['concerns']))
+
     def test_investigation_follows_longer_chain_without_including_unrelated(self):
         runner=Path('/tmp/catalog.py')
         entries,record,data,keys=self.make_data(runner)

@@ -163,6 +163,7 @@ def investigate_entries(entries, record, catalog_data, runner):
         candidates.update(hash_matches)
         catalog_clues={ext:catalog[ext] for ext in sorted(candidates) if ext in catalog}
         evidence[ref]={'key':key,'occurrence':occurrence,'label':label,'action':action,
+                       'description':row.get('description') if isinstance(row,dict) else None,
                        'action_extension':action_extension,'key_hash':hash_value,
                        'hash_matches':hash_matches,'tracked':tracked,'catalog':catalog_clues}
     findings={}
@@ -178,7 +179,7 @@ def investigate_entries(entries, record, catalog_data, runner):
         ref=key if counts.get(key,0)<2 else key+' (occurrence '+str(occurrence)+')'
         findings[ref]=item
         if ref not in evidence:
-            evidence[ref]={'key':key,'occurrence':occurrence,'label':None,'action':None,
+            evidence[ref]={'key':key,'occurrence':occurrence,'label':None,'action':None,'description':None,
                            'action_extension':None,'key_hash':None,'hash_matches':[],
                            'tracked':details.get(key),'catalog':{}}
     cases=[]; visited=set()
@@ -234,6 +235,90 @@ def investigate_entry_information(manager):
         return investigate_entries(entries,record,catalog_data,manager.BASE/'catalog.py')
     except (OSError,ValueError,UnicodeError) as error:
         return {'available':False,'reason':str(error),'cases':[]}
+
+
+def plan_investigated_case(case):
+    """Describe alternative entry changes; do not select or apply a fix."""
+    entries=case.get('entries',[]) if isinstance(case,dict) else []
+    if not entries:
+        return {'candidates':[],'unresolved':['No entry evidence is available.']}
+    unresolved=list(case.get('unresolved_questions',[]))
+    if len({(entry.get('key'),entry.get('occurrence')) for entry in entries})!=len(entries):
+        return {'candidates':[],'unresolved':unresolved+['Entry occurrences are not uniquely identified.']}
+    def candidate_target(entry,basis):
+        if basis=='tracking':
+            info=entry.get('tracked')
+            return info.get('extension') if isinstance(info,dict) else None
+        if basis=='hash':
+            values=entry.get('hash_matches',[])
+            return values[0] if isinstance(values,list) and len(values)==1 else None
+        if basis=='action': return entry.get('action_extension')
+        return entry.get('label')
+    candidates=[]; signatures=set()
+    for basis in ('tracking','hash','action','label'):
+        assignments=[candidate_target(entry,basis) for entry in entries]
+        if any(not isinstance(value,str) or not value.startswith('.') for value in assignments):
+            continue
+        signature=tuple(assignments)
+        if signature in signatures:
+            next(item for item in candidates if item['assignments']==list(signature))['basis'].append(basis)
+            continue
+        signatures.add(signature)
+        changes=[]; concerns=[]; resulting_keys=[]
+        for entry,extension in zip(entries,assignments):
+            key=entry.get('key'); occurrence=entry.get('occurrence'); tracked=entry.get('tracked')
+            if not isinstance(key,str) or not isinstance(occurrence,int):
+                concerns.append('An entry identity is incomplete.')
+                continue
+            old_label=entry.get('label')
+            if old_label!=extension:
+                changes.append({'key':key,'occurrence':occurrence,'field':'label','before':old_label,'after':extension})
+            current_action=entry.get('action_extension')
+            if current_action!=extension:
+                if current_action is None:
+                    concerns.append('An unrecognized action needs inspection before it can be changed.')
+                else:
+                    changes.append({'key':key,'occurrence':occurrence,'field':'action_extension','before':current_action,'after':extension})
+            match=re.search(r'\.e[0-9a-f]{16}$',key)
+            expected_hash=hashlib.sha256(extension.encode()).hexdigest()[:16]
+            if match:
+                new_key=key[:match.start()]+'.e'+expected_hash
+                resulting_keys.append(new_key)
+                if new_key!=key:
+                    changes.append({'key':key,'occurrence':occurrence,'field':'key','before':key,'after':new_key})
+                    concerns.append('A proposed key change requires checking the whole menu for collisions.')
+            else:
+                concerns.append('The entry key does not have a recognized extension hash.')
+            clues=entry.get('catalog')
+            info=clues.get(extension) if isinstance(clues,dict) else None
+            if not isinstance(info,dict):
+                concerns.append('The catalog does not establish details for '+extension+'.')
+            else:
+                mime=info.get('mime')
+                description=entry.get('description')
+                if isinstance(mime,str) and description not in (mime,mime+'; multiple possible types'):
+                    concerns.append('The description for '+extension+' also needs review.')
+                if isinstance(tracked,dict) and isinstance(info.get('group'),(list,tuple)) and list(info['group'])!=[tracked.get('category'),tracked.get('subcategory')]:
+                    concerns.append('Catalog and tracked categories differ for '+extension+'.')
+            if not isinstance(tracked,dict) or tracked.get('source')!='generated':
+                concerns.append('An entry is custom or its source is unknown; preserve its user settings.')
+        if len(set(assignments))!=len(assignments):
+            concerns.append('Multiple entries would represent the same extension; check whether both are intended.')
+        if len(set(resulting_keys))!=len(resulting_keys):
+            concerns.append('The proposed entry keys would collide.')
+        candidates.append({'basis':[basis],'assignments':list(signature),'changes':changes,
+                           'concerns':list(dict.fromkeys(concerns))})
+    if not candidates: unresolved.append('No complete assignment can be derived from the available clues.')
+    if len(candidates)>1: unresolved.append('Different clues suggest different possible assignments.')
+    return {'candidates':candidates,'unresolved':list(dict.fromkeys(unresolved))}
+
+
+def plan_investigation(investigation):
+    """Plan each connected case without modifying the evidence or menu."""
+    if not isinstance(investigation,dict) or not investigation.get('available'):
+        return {'available':False,'reason':investigation.get('reason') if isinstance(investigation,dict) else 'Invalid investigation','cases':[]}
+    return {'available':True,'reason':None,
+            'cases':[plan_investigated_case(case) for case in investigation.get('cases',[])]}
 
 
 def label_correction_proposals(raw, record, catalog_data, runner):
@@ -668,6 +753,7 @@ def run(manager):
         print('Linked-entry investigation unavailable:',cases['reason'])
     else:
         for limitation in cases.get('limitations',[]): print('Investigation limitation:',limitation)
+        plans=plan_investigation(cases)['cases']
         for number,case in enumerate(cases['cases'],1):
             print('Linked-entry case',str(number)+':')
             for entry in case['entries']:
@@ -681,6 +767,15 @@ def run(manager):
                     print('    Catalog:',ext,info)
             for explanation in case['possible_explanations']: print('  Possible explanation:',explanation)
             for question in case['unresolved_questions']: print('  Unresolved:',question)
+            case_plan=plans[number-1]
+            for candidate in case_plan['candidates']:
+                print('  Possible plan based on:',', '.join(candidate['basis']))
+                for change in candidate['changes']:
+                    print('    Propose:',change['key'],'(occurrence '+str(change['occurrence'])+')',
+                          change['field'],repr(change['before']),'→',repr(change['after']))
+                for concern in candidate['concerns']: print('    Needs review:',concern)
+            for question in case_plan['unresolved']:
+                if question not in case['unresolved_questions']: print('  Unresolved:',question)
     # Do not recover labels while another operation needs recovery or the menu
     # has structural damage. The planner independently validates all evidence.
     blocked={'interrupted','menu_invalid','menu_unsafe','missing_begin_marker','missing_end_marker',

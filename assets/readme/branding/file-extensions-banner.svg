@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="title desc">
+  <title id="title">File Extensions for Omarchy</title>
+  <desc id="desc">A jade-green banner with layered file extension menus on a dark background.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#10291f"/>
+      <stop offset="0.55" stop-color="#071b15"/>
+      <stop offset="1" stop-color="#06140f"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#7ae7a0" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#4acb79" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#b5eabf"/>
+      <stop offset="1" stop-color="#4f9d6a"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#53c47a" stop-opacity=".31"/>
+      <stop offset="1" stop-color="#53c47a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="380" rx="20" fill="url(#background)"/>
+  <ellipse cx="900" cy="310" rx="330" ry="125" fill="url(#glow)"/>
+  <path d="M0 315C145 205 250 190 420 268S810 383 1200 160V380H0Z" fill="url(#wave)"/>
+  <path d="M0 315C145 205 250 190 420 268S810 383 1200 160" fill="none" stroke="#80dc9d" stroke-opacity=".23"/>
+  <g font-family="Inter, DejaVu Sans, sans-serif">
+    <text x="70" y="94" fill="#8acb9b" font-size="16" font-weight="700" letter-spacing="3">A COMMUNITY MENU EXTENSION</text>
+    <text x="66" y="159" fill="#e1f4dd" font-size="58" font-weight="700" letter-spacing="-1.5">File Extensions</text>
+    <text x="70" y="202" fill="#a8d9ae" font-size="28">for Omarchy</text>
+    <text x="70" y="251" fill="#b7ceb7" font-size="18">Choose the applications that open your files.</text>
+    <rect x="70" y="282" width="300" height="36" rx="7" fill="#244934"/>
+    <text x="85" y="305" fill="#b7efc1" font-size="14" font-weight="600">SETUP  /  DEFAULTS  /  FILE EXTENSIONS</text>
+  </g>
+  <g font-family="DejaVu Sans Mono, monospace" font-size="16">
+    <g transform="translate(686 107)">
+      <rect width="206" height="224" rx="10" fill="#0a1c15" stroke="url(#line)" stroke-width="2"/>
+      <text x="18" y="30" fill="#bdcdb5">‹  Media</text>
+      <path d="M16 45H190" stroke="#355b40"/>
+      <text x="23" y="76" fill="#b8cdb5">.mp4</text>
+      <text x="23" y="106" fill="#b8cdb5">.mkv</text>
+      <rect x="12" y="119" width="182" height="29" rx="5" fill="#204a31"/>
+      <text x="23" y="139" fill="#8ff3ae" font-weight="700">.mp3</text>
+      <text x="23" y="178" fill="#b8cdb5">.flac</text>
+      <text x="23" y="207" fill="#b8cdb5">.wav</text>
+    </g>
+    <g transform="translate(839 56)">
+      <rect width="282" height="260" rx="12" fill="#0b1c15" stroke="url(#line)" stroke-width="2.5"/>
+      <text x="21" y="36" fill="#c9ddc0">‹  File Extensions</text>
+      <path d="M18 51H264" stroke="#355b40"/>
+      <text x="24" y="86" fill="#c9ddc0">Archives</text><text x="250" y="86" fill="#b3dcad">›</text>
+      <text x="24" y="121" fill="#c9ddc0">Documents</text><text x="250" y="121" fill="#b3dcad">›</text>
+      <rect x="14" y="136" width="254" height="34" rx="5" fill="#204a31"/>
+      <text x="24" y="159" fill="#8ff3ae" font-weight="700">Media</text><text x="250" y="159" fill="#8ff3ae">›</text>
+      <text x="24" y="205" fill="#c9ddc0">Text and code</text><text x="250" y="205" fill="#b3dcad">›</text>
+      <text x="24" y="240" fill="#c9ddc0">Other</text><text x="250" y="240" fill="#b3dcad">›</text>
+    </g>
+  </g>
+</svg>
