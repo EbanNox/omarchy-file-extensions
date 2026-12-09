@@ -97,6 +97,7 @@ class EntryInspectionTests(unittest.TestCase):
         finding={'key':'example','occurrence':1,'issues':['mismatch'],'hash_candidates':[],'related_keys':[]}
         inspection={'available':True,'reason':None,'findings':[finding]}
         with mock.patch.object(manage,'check_installation',return_value={'findings':[]}), \
+             mock.patch.object(repair,'investigate_entry_information',return_value={'available':True,'cases':[]}), \
              mock.patch.object(repair,'inspect_entry_information',return_value=inspection), \
              mock.patch('sys.stdout',new_callable=StringIO) as output:
             self.assertFalse(repair.run(manage))
@@ -155,3 +156,84 @@ class EntryInspectionTests(unittest.TestCase):
             with mock.patch.object(manage,'BASE',base),mock.patch.object(manage,'MENU',menu),mock.patch.object(manage,'backup',side_effect=change_catalog):
                 with self.assertRaises(RuntimeError): repair.repair_clear_labels(manage)
             self.assertEqual(menu.read_text(),raw)
+
+    def test_investigation_groups_swapped_entries_and_reports_clues(self):
+        runner=Path('/tmp/catalog.py')
+        entries,record,data,keys=self.make_data(runner)
+        for left,right in (('.7z','.rar123'),('.rar123','.7z')):
+            entries[keys[left]]['label']=right
+            entries[keys[left]]['action']=shlex.join([str(runner),'choose','extension',right])
+        before=copy.deepcopy((entries,record,data))
+        result=repair.investigate_entries(entries,record,data,runner)
+        self.assertTrue(result['available'])
+        self.assertEqual(len(result['cases']),1)
+        case=result['cases'][0]
+        self.assertEqual({entry['key'] for entry in case['entries']},set(keys.values()))
+        self.assertTrue(any('swapped' in value for value in case['possible_explanations']))
+        self.assertTrue(case['unresolved_questions'])
+        self.assertEqual((entries,record,data),before)
+
+    def test_investigation_follows_longer_chain_without_including_unrelated(self):
+        runner=Path('/tmp/catalog.py')
+        entries,record,data,keys=self.make_data(runner)
+        h=lambda value: hashlib.sha256(value.encode()).hexdigest()[:16]
+        group=['Archives','Compressed files']
+        for ext in ('.third','.unrelated'):
+            key=menu_store.PREFIX+'.c'+h(group[0])+'.s'+h(group[1])+'.e'+h(ext)
+            keys[ext]=key; data[ext]={'mime':'application/example','group':group}
+            entries[key]={'label':ext,'description':'application/example',
+                          'action':shlex.join([str(runner),'choose','extension',ext])}
+        record['entry_details']=manage.build_entry_details(entries,data,runner)
+        for left,right in (('.7z','.rar123'),('.rar123','.third'),('.third','.7z')):
+            entries[keys[left]]['label']=right
+            entries[keys[left]]['action']=shlex.join([str(runner),'choose','extension',right])
+        result=repair.investigate_entries(entries,record,data,runner)
+        self.assertEqual(len(result['cases']),1)
+        self.assertEqual({entry['key'] for entry in result['cases'][0]['entries']},
+                         {keys['.7z'],keys['.rar123'],keys['.third']})
+        self.assertNotIn(keys['.unrelated'],{entry['key'] for entry in result['cases'][0]['entries']})
+
+    def test_investigation_missing_tracking_and_catalog_reports_uncertainty(self):
+        runner=Path('/tmp/catalog.py')
+        entries,_,_,keys=self.make_data(runner)
+        entries[keys['.7z']]['label']='.rar123'
+        result=repair.investigate_entries(entries,None,None,runner)
+        self.assertTrue(result['available'])
+        self.assertTrue(result['cases'])
+        questions=result['cases'][0]['unresolved_questions']
+        self.assertIn('Detailed tracking data is unavailable.',questions)
+        self.assertIn('Catalog data is unavailable.',questions)
+
+    def test_missing_tracking_alone_does_not_create_spurious_cases(self):
+        runner=Path('/tmp/catalog.py')
+        entries,_,data,_=self.make_data(runner)
+        result=repair.investigate_entries(entries,None,data,runner)
+        self.assertEqual(result['cases'],[])
+        self.assertIn('Detailed tracking data is unavailable.',result['limitations'])
+
+    def test_investigation_uses_menu_handler_and_does_not_change_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            entries,record,data,keys=self.make_data(base/'catalog.py')
+            entries[keys['.7z']]['label']='.rar123'
+            menu.write_text(menu_store.merge('{}',entries))
+            record.update({'record_format':1,'history':[]})
+            (base/'installation.json').write_text(json.dumps(record))
+            (base/'catalog.json').write_text(json.dumps(data))
+            paths=(menu,base/'installation.json',base/'catalog.json')
+            before={path:path.read_bytes() for path in paths}
+            with mock.patch.object(manage,'BASE',base),mock.patch.object(manage,'MENU',menu),mock.patch.object(menu_store,'retrieve',wraps=menu_store.retrieve) as retrieve:
+                result=repair.investigate_entry_information(manage)
+            self.assertTrue(result['cases'])
+            retrieve.assert_called_once_with(menu,format='entry_pairs')
+            self.assertEqual({path:path.read_bytes() for path in paths},before)
+
+    def test_investigation_reports_duplicate_occurrences_without_assuming_duplicate_content(self):
+        runner=Path('/tmp/catalog.py')
+        entries,record,data,keys=self.make_data(runner)
+        key=keys['.7z']; changed=copy.deepcopy(entries[key]); changed['label']='.rar123'
+        pairs=[(key,entries[key]),(key,changed),(keys['.rar123'],entries[keys['.rar123']])]
+        result=repair.investigate_entries(pairs,record,data,runner)
+        case=next(item for item in result['cases'] if any(row['key']==key for row in item['entries']))
+        self.assertEqual(sorted(row['occurrence'] for row in case['entries'] if row['key']==key),[1,2])
+        self.assertTrue(any('repeated menu key' in text for text in case['possible_explanations']))

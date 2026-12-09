@@ -126,6 +126,116 @@ def inspect_entry_information(manager):
         return {'available':False,'reason':str(error),'findings':[]}
 
 
+def investigate_entries(entries, record, catalog_data, runner):
+    """Build read-only cases from connected entry clues; never choose a fix."""
+    tracking_available=isinstance(record,dict) and isinstance(record.get('entry_details'),dict)
+    catalog_available=isinstance(catalog_data,dict)
+    details=record['entry_details'] if tracking_available else {}
+    catalog=catalog_data if catalog_available else {}
+    inspection=inspect_entries(entries,{'entry_details':details},catalog,runner)
+    if not inspection['available']:
+        return {'available':False,'reason':inspection['reason'],'cases':[]}
+    pairs=list(entries.items()) if isinstance(entries,dict) else entries
+    known={ext for ext in catalog if isinstance(ext,str)}
+    known.update(item.get('extension') for item in details.values() if isinstance(item,dict) and isinstance(item.get('extension'),str))
+    hashes={}
+    for ext in known:
+        value=hashlib.sha256(ext.encode()).hexdigest()[:16]
+        hashes.setdefault(value,[]).append(ext)
+    counts={}
+    for key,_ in pairs: counts[key]=counts.get(key,0)+1
+    occurrences={}; evidence={}
+    for key,row in pairs:
+        occurrences[key]=occurrences.get(key,0)+1
+        occurrence=occurrences[key]
+        ref=key if counts[key]==1 else key+' (occurrence '+str(occurrence)+')'
+        info=details.get(key)
+        tracked=info if isinstance(info,dict) else None
+        label=row.get('label') if isinstance(row,dict) else None
+        action=row.get('action') if isinstance(row,dict) else None
+        try: command=shlex.split(action) if isinstance(action,str) else []
+        except ValueError: command=[]
+        action_extension=command[3] if len(command)==4 and command[:3]==[str(runner),'choose','extension'] else None
+        match=re.search(r'\.e([0-9a-f]{16})$',key)
+        hash_value=match.group(1) if match else None
+        hash_matches=sorted(hashes.get(hash_value,()))
+        candidates={value for value in (label,action_extension,tracked.get('extension') if tracked else None) if isinstance(value,str)}
+        candidates.update(hash_matches)
+        catalog_clues={ext:catalog[ext] for ext in sorted(candidates) if ext in catalog}
+        evidence[ref]={'key':key,'occurrence':occurrence,'label':label,'action':action,
+                       'action_extension':action_extension,'key_hash':hash_value,
+                       'hash_matches':hash_matches,'tracked':tracked,'catalog':catalog_clues}
+    findings={}
+    for item in inspection['findings']:
+        # A missing source is a global limitation, not one separate incident
+        # for every otherwise normal entry in a large catalog.
+        generic=set()
+        if not tracking_available: generic.add('detailed tracking is unavailable for this entry')
+        if not catalog_available: generic.add('tracked extension is absent from the current catalog')
+        if not tracking_available and not catalog_available: generic.add('entry hash has no known extension match')
+        if set(item['issues']).issubset(generic): continue
+        key=item['key']; occurrence=item['occurrence']
+        ref=key if counts.get(key,0)<2 else key+' (occurrence '+str(occurrence)+')'
+        findings[ref]=item
+        if ref not in evidence:
+            evidence[ref]={'key':key,'occurrence':occurrence,'label':None,'action':None,
+                           'action_extension':None,'key_hash':None,'hash_matches':[],
+                           'tracked':details.get(key),'catalog':{}}
+    cases=[]; visited=set()
+    for ref,item in findings.items():
+        if ref in visited: continue
+        group={ref,*item['related_keys']}; visited.update(group)
+        members=[evidence[name] for name in sorted(group) if name in evidence]
+        hypotheses=[]; questions=[]
+        if len(members)==2:
+            a,b=members; ta=a['tracked']; tb=b['tracked']
+            ea=ta.get('extension') if isinstance(ta,dict) else None
+            eb=tb.get('extension') if isinstance(tb,dict) else None
+            if (isinstance(ea,str) and isinstance(eb,str) and ea!=eb and
+                a['label']==eb and b['label']==ea and
+                a['action_extension']==eb and b['action_extension']==ea):
+                hypotheses.append('Labels and actions may be swapped between the tracked extensions.')
+        labels=[member['label'] for member in members if isinstance(member['label'],str)]
+        if len(labels)!=len(set(labels)):
+            hypotheses.append('Entries may be duplicates or a different entry may have acquired the same label.')
+        if any('duplicate menu key' in issue for name in group if name in findings for issue in findings[name]['issues']):
+            hypotheses.append('A repeated menu key may represent a duplicate or distinct conflicting entries.')
+        hypotheses.append('One or more entries may be damaged or may reflect an intentional edit.')
+        if not tracking_available: questions.append('Detailed tracking data is unavailable.')
+        if not catalog_available: questions.append('Catalog data is unavailable.')
+        if any(member['tracked'] is None for member in members): questions.append('Some entries have no detailed tracking record.')
+        if any(not member['hash_matches'] for member in members): questions.append('Some entry hashes have no known match.')
+        if any(len(member['hash_matches'])>1 for member in members): questions.append('Some entry hashes match more than one known extension.')
+        if any(member['action'] is not None and member['action_extension'] is None for member in members):
+            questions.append('Some actions are not recognized extension-selection commands.')
+        if any(isinstance(member['tracked'],dict) and
+               ((member['label'] is not None and member['label']!=member['tracked'].get('extension')) or
+                (member['action_extension'] is not None and member['action_extension']!=member['tracked'].get('extension')))
+               for member in members):
+            questions.append('Do the differing labels or actions reflect damage or intentional edits?')
+        cases.append({'entries':members,'findings':[findings[name] for name in sorted(group) if name in findings],
+                      'possible_explanations':hypotheses,'unresolved_questions':questions})
+    limitations=[]
+    if not tracking_available: limitations.append('Detailed tracking data is unavailable.')
+    if not catalog_available: limitations.append('Catalog data is unavailable.')
+    return {'available':True,'reason':None,'cases':cases,'limitations':limitations}
+
+
+def investigate_entry_information(manager):
+    """Request menu, tracking and catalog data without changing any files."""
+    try:
+        entries=manager.menu_store.retrieve(manager.MENU,format='entry_pairs')
+        try: record=manager.load_record(manager.BASE/'installation.json')
+        except (OSError,ValueError,UnicodeError): record=None
+        try:
+            raw_catalog=manager.read_file(manager.BASE/'catalog.json')
+            catalog_data=json.loads(raw_catalog) if raw_catalog is not None else None
+        except (OSError,ValueError,UnicodeError): catalog_data=None
+        return investigate_entries(entries,record,catalog_data,manager.BASE/'catalog.py')
+    except (OSError,ValueError,UnicodeError) as error:
+        return {'available':False,'reason':str(error),'cases':[]}
+
+
 def label_correction_proposals(raw, record, catalog_data, runner):
     """Find label-only fixes backed by an unchanged tracked original row."""
     if not isinstance(record,dict) or not isinstance(record.get('menu_entries'),dict): return []
@@ -553,6 +663,24 @@ def plan(report):
 
 def run(manager):
     report = manager.check_installation()
+    cases=investigate_entry_information(manager)
+    if not cases['available']:
+        print('Linked-entry investigation unavailable:',cases['reason'])
+    else:
+        for limitation in cases.get('limitations',[]): print('Investigation limitation:',limitation)
+        for number,case in enumerate(cases['cases'],1):
+            print('Linked-entry case',str(number)+':')
+            for entry in case['entries']:
+                print('  Entry:',entry['key'],'(occurrence '+str(entry['occurrence'])+')')
+                print('    Label:',entry['label'],'| Action extension:',entry['action_extension'])
+                if entry['action'] is not None: print('    Action:',entry['action'])
+                print('    Key hash:',entry['key_hash'],'| Known matches:',', '.join(entry['hash_matches']) or 'none')
+                if isinstance(entry['tracked'],dict):
+                    print('    Tracked:',entry['tracked'].get('extension'),'| Category:',entry['tracked'].get('category'),'/',entry['tracked'].get('subcategory'))
+                for ext,info in entry['catalog'].items():
+                    print('    Catalog:',ext,info)
+            for explanation in case['possible_explanations']: print('  Possible explanation:',explanation)
+            for question in case['unresolved_questions']: print('  Unresolved:',question)
     # Do not recover labels while another operation needs recovery or the menu
     # has structural damage. The planner independently validates all evidence.
     blocked={'interrupted','menu_invalid','menu_unsafe','missing_begin_marker','missing_end_marker',
