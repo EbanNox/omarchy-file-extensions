@@ -60,6 +60,10 @@ This removes only the managed menu entries, after backing up the menu. It delibe
 /usr/bin/python3 -m unittest discover -s tests -v
 ```
 
-## License and attribution
+#### Coming soon
 
-This project is available under the [MIT license](LICENSE). Two JSONC parsing expressions in `src/menu_store.py` are adapted from Omarchy's `shell/plugins/menu/MenuModel.js`; Omarchy's copyright and MIT license notice are included in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
+An update is on its way! File Extensions will have a TUI and GUI, along with management tools for adding, moving, or removing entries in the Omarchy menu, including custom entries for file extensions that aren't in the MIME database. The update will also help detect and recover from problems if something goes wrong or a problem already exists. License and attribution
+
+---
+
+-# This project is available under the [MIT license](LICENSE). Two JSONC parsing expressions in `src/menu_store.py` are adapted from Omarchy's `shell/plugins/menu/MenuModel.js`; Omarchy's copyright and MIT license notice are included in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
