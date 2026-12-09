@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import json
 import shlex
 import sys
 import tempfile
@@ -100,3 +101,57 @@ class EntryInspectionTests(unittest.TestCase):
              mock.patch('sys.stdout',new_callable=StringIO) as output:
             self.assertFalse(repair.run(manage))
             self.assertNotIn('No problems detected',output.getvalue())
+
+    def test_clear_label_repair_preserves_menu_text_and_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            entries,record,data,keys=self.make_data(base/'catalog.py')
+            record.update({'record_format':1,'history':[],'menu_entries':{
+                key:hashlib.sha256(json.dumps(row,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+                for key,row in entries.items()}})
+            expected=menu_store.merge('{\n  // unrelated comment\n  "other": {}\n}\n',entries)
+            entries[keys['.rar123']]['label']='.7z'
+            raw=menu_store.merge('{\n  // unrelated comment\n  "other": {}\n}\n',entries)
+            menu.write_text(raw)
+            (base/'installation.json').write_text(json.dumps(record))
+            (base/'catalog.json').write_text(json.dumps(data))
+            with mock.patch.object(manage,'BASE',base),mock.patch.object(manage,'MENU',menu):
+                fixes=repair.repair_clear_labels(manage)
+            self.assertEqual([(x['before'],x['after']) for x in fixes],[('.7z','.rar123')])
+            self.assertEqual(menu.read_text(),expected)
+            self.assertEqual(len(list((base/'backups').glob('menu-*.jsonc'))),1)
+
+    def test_automatic_repair_declines_action_conflict_and_changed_original(self):
+        runner=Path('/tmp/catalog.py')
+        entries,record,data,keys=self.make_data(runner)
+        record['menu_entries']={key:hashlib.sha256(json.dumps(row,sort_keys=True,ensure_ascii=False).encode()).hexdigest() for key,row in entries.items()}
+        entries[keys['.rar123']]['label']='.7z'
+        entries[keys['.rar123']]['action']=shlex.join([str(runner),'choose','extension','.7z'])
+        self.assertEqual(repair.label_correction_proposals(menu_store.merge('{}',entries),record,data,runner),[])
+        entries[keys['.rar123']]['action']=shlex.join([str(runner),'choose','extension','.rar123'])
+        entries[keys['.rar123']]['description']='custom description'
+        self.assertEqual(repair.label_correction_proposals(menu_store.merge('{}',entries),record,data,runner),[])
+
+    def test_related_swap_is_not_repaired_as_label_only(self):
+        runner=Path('/tmp/catalog.py')
+        entries,record,data,keys=self.make_data(runner)
+        record['menu_entries']={key:hashlib.sha256(json.dumps(row,sort_keys=True,ensure_ascii=False).encode()).hexdigest() for key,row in entries.items()}
+        entries[keys['.rar123']]['label']='.7z'
+        entries[keys['.7z']]['label']='.rar123'
+        self.assertEqual(repair.label_correction_proposals(menu_store.merge('{}',entries),record,data,runner),[])
+
+    def test_catalog_change_during_repair_leaves_menu_unchanged(self):
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root)/'data'; base.mkdir(); menu=Path(root)/'menu'
+            entries,record,data,keys=self.make_data(base/'catalog.py')
+            record.update({'record_format':1,'history':[],'menu_entries':{
+                key:hashlib.sha256(json.dumps(row,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+                for key,row in entries.items()}})
+            entries[keys['.rar123']]['label']='.7z'
+            raw=menu_store.merge('{}',entries); menu.write_text(raw)
+            (base/'installation.json').write_text(json.dumps(record))
+            catalog=base/'catalog.json'; catalog.write_text(json.dumps(data))
+            def change_catalog(_): catalog.write_text('{}')
+            with mock.patch.object(manage,'BASE',base),mock.patch.object(manage,'MENU',menu),mock.patch.object(manage,'backup',side_effect=change_catalog):
+                with self.assertRaises(RuntimeError): repair.repair_clear_labels(manage)
+            self.assertEqual(menu.read_text(),raw)

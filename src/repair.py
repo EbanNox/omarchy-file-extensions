@@ -126,6 +126,76 @@ def inspect_entry_information(manager):
         return {'available':False,'reason':str(error),'findings':[]}
 
 
+def label_correction_proposals(raw, record, catalog_data, runner):
+    """Find label-only fixes backed by an unchanged tracked original row."""
+    if not isinstance(record,dict) or not isinstance(record.get('menu_entries'),dict): return []
+    try:
+        menu_store.clean(raw)
+        entries=menu_store.parse(raw)
+        inspection=inspect_entries(entries,record,catalog_data,runner)
+    except ValueError:
+        return []
+    if not inspection['available']: return []
+    findings={item['key']:item for item in inspection['findings']}
+    allowed={'label and action select different extensions',
+             'entry hash and label identify different extensions',
+             'label differs from tracked extension'}
+    proposals=[]
+    for key,item in findings.items():
+        if not item['issues'] or not set(item['issues']).issubset(allowed): continue
+        tracked=record.get('entry_details',{}).get(key)
+        row=entries.get(key)
+        if not isinstance(tracked,dict) or tracked.get('source')!='generated' or not isinstance(row,dict): continue
+        expected=tracked.get('extension'); current=row.get('label')
+        if not isinstance(expected,str) or not isinstance(current,str) or current==expected: continue
+        if item['hash_candidates']!=[expected]: continue
+        if any(related in findings for related in item['related_keys']): continue
+        restored=dict(row); restored['label']=expected
+        fingerprint=hashlib.sha256(json.dumps(restored,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        if record['menu_entries'].get(key)!=fingerprint: continue
+        proposals.append({'key':key,'before':current,'after':expected})
+    return proposals
+
+
+def repair_clear_labels(manager):
+    """Apply clear label-only corrections in one guarded transaction."""
+    if manager.BASE.is_symlink() or manager.MENU.is_symlink(): raise RuntimeError('Unsafe installation or menu path')
+    if (manager.BASE/'operation.json').exists(): return []
+    original=manager.menu_store.retrieve(manager.MENU,format='bytes')
+    record_path=manager.BASE/'installation.json'; catalog_path=manager.BASE/'catalog.json'
+    record_bytes=manager.read_file(record_path); catalog_bytes=manager.read_file(catalog_path)
+    if original is None or record_bytes is None or catalog_bytes is None: return []
+    try:
+        record=manager.load_record(record_path)
+        catalog_data=json.loads(catalog_bytes)
+        raw=original.decode()
+        if manager.read_file(record_path)!=record_bytes: raise RuntimeError('Tracking changed during inspection')
+        proposals=label_correction_proposals(raw,record,catalog_data,manager.BASE/'catalog.py')
+    except (ValueError,UnicodeError):
+        return []
+    if not proposals: return []
+    updated=raw
+    for proposal in proposals:
+        updated=manager.menu_store.replace_entry_field(updated,proposal['key'],'label',proposal['before'],proposal['after'])
+    manager.backup(manager.MENU)
+    tx=manager.Transaction(manager.BASE,manager.targets(),'repair-labels')
+    try:
+        if manager.read_file(record_path)!=record_bytes or manager.read_file(catalog_path)!=catalog_bytes:
+            raise RuntimeError('Tracking or catalog changed during inspection')
+        tx.write('menu',updated.encode(),expected=original)
+        if manager.read_file(record_path)!=record_bytes or manager.read_file(catalog_path)!=catalog_bytes:
+            raise RuntimeError('Tracking or catalog changed during repair')
+        manager.menu_store.clean(manager.menu_store.retrieve(manager.MENU))
+        manager.menu_store.parse(manager.menu_store.retrieve(manager.MENU))
+        tx.finish()
+    except BaseException:
+        tx.close()
+        try: recover_operation(manager,manager.BASE,manager.targets())
+        except Exception as error: print(f'Recovery requires inspection: {error}',file=sys.stderr)
+        raise
+    return proposals
+
+
 def missing_end_proposal(raw, tracked_keys):
     """Locate a missing end marker only when the tracked block is unambiguous.
 
@@ -483,6 +553,15 @@ def plan(report):
 
 def run(manager):
     report = manager.check_installation()
+    # Do not recover labels while another operation needs recovery or the menu
+    # has structural damage. The planner independently validates all evidence.
+    blocked={'interrupted','menu_invalid','menu_unsafe','missing_begin_marker','missing_end_marker',
+             'missing_both_markers','duplicate_marker','duplicate_section','duplicate_sections_differ'}
+    if not any(code in blocked for code,_ in report['findings']):
+        corrected=repair_clear_labels(manager)
+        for item in corrected:
+            print('Corrected label:',item['before'],'→',item['after'],'('+item['key']+')')
+        if corrected: report=manager.check_installation()
     for code, detail in report['findings']:
         print(f'{code}: {detail}')
     inspection=inspect_entry_information(manager)

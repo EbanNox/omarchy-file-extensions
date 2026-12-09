@@ -98,6 +98,42 @@ def retrieve(path, format='text', errors='strict'):
     if format=='entry_pairs': return parse_entry_pairs(text)
     raise ValueError('Unknown menu retrieval format')
 
+def replace_entry_field(raw, entry_key, field, expected, replacement):
+    """Change one top-level entry field without rewriting surrounding text."""
+    import copy
+    original=parse(raw)
+    row=original.get(entry_key)
+    if not isinstance(row,dict) or row.get(field)!=expected:
+        raise ValueError('Entry field no longer matches the inspected value')
+    text=_json_text(raw); decoder=json.JSONDecoder()
+    def skip(pos):
+        while pos<len(text) and text[pos].isspace(): pos+=1
+        return pos
+    def members(start):
+        pos=skip(start)
+        if pos>=len(text) or text[pos]!='{': raise ValueError('Expected object')
+        pos=skip(pos+1)
+        while pos<len(text) and text[pos]!='}':
+            key,pos=decoder.raw_decode(text,pos)
+            pos=skip(pos)
+            if pos>=len(text) or text[pos]!=':': raise ValueError('Invalid object member')
+            value_start=skip(pos+1)
+            _,value_end=decoder.raw_decode(text,value_start)
+            yield key,value_start,value_end
+            pos=skip(value_end)
+            if pos<len(text) and text[pos]==',': pos=skip(pos+1)
+            elif pos>=len(text) or text[pos]!='}': raise ValueError('Invalid object separator')
+    targets=[(start,end) for key,start,end in members(0) if key==entry_key]
+    if len(targets)!=1: raise ValueError('Entry is missing or duplicated')
+    fields=[(start,end) for key,start,end in members(targets[0][0]) if key==field]
+    if len(fields)!=1: raise ValueError('Entry field is missing or duplicated')
+    start,end=fields[0]
+    changed=raw[:start]+json.dumps(replacement,ensure_ascii=False)+raw[end:]
+    expected_data=copy.deepcopy(original)
+    expected_data[entry_key][field]=replacement
+    if parse(changed)!=expected_data: raise ValueError('Unexpected menu change')
+    return changed
+
 def merge(raw, entries):
     raw,data=clean(raw)
     pos=raw.find('{')
