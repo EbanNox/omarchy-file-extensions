@@ -66,4 +66,4 @@ An update is on its way! File Extensions will have a TUI and GUI, along with man
 
 ---
 
--# This project is available under the [MIT license](LICENSE). Two JSONC parsing expressions in `src/menu_store.py` are adapted from Omarchy's `shell/plugins/menu/MenuModel.js`; Omarchy's copyright and MIT license notice are included in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
+This project is available under the [MIT license](LICENSE). Two JSONC parsing expressions in `src/menu_store.py` are adapted from Omarchy's `shell/plugins/menu/MenuModel.js`; Omarchy's copyright and MIT license notice are included in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
